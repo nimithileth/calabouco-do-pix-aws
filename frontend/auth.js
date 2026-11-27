@@ -1,0 +1,113 @@
+let appConfig = null;
+
+function traduzirErroCognito(mensagem) {
+    if (!mensagem) return 'Ocorreu um erro inesperado na autenticação.';
+    if (mensagem.includes('lowercase characters')) {
+        return 'A senha precisa ter pelo menos uma letra minúscula.';
+    }
+    if (mensagem.includes('numeric characters')) {
+        return 'A senha precisa ter pelo menos um número.';
+    }
+    if (mensagem.includes('not long enough') || mensagem.includes('length greater than or equal to')) {
+        return 'A senha precisa ter no mínimo 6 caracteres.';
+    }
+    if (mensagem.includes('User already exists')) {
+        return 'Já existe uma conta cadastrada com esse e-mail.';
+    }
+    if (mensagem.includes('Incorrect username or password')) {
+        return 'E-mail ou senha incorretos.';
+    }
+    if (mensagem.includes('User does not exist')) {
+        return 'Nenhuma conta encontrada com esse e-mail.';
+    }
+    if (mensagem.includes('Invalid email address format')) {
+        return 'Digite um endereço de e-mail válido.';
+    }
+    return mensagem;
+}
+
+async function carregarConfig() {
+    if (appConfig) return appConfig;
+    const res = await fetch('config.json');
+    if (!res.ok) throw new Error('Falha ao carregar config.json');
+    appConfig = await res.json();
+    return appConfig;
+}
+
+function obterUsuarioLogado() {
+    const token = localStorage.getItem('cognitoIdToken');
+    const email = localStorage.getItem('cognitoUserEmail');
+    if (!token || !email) return null;
+    return { token, email };
+}
+
+function sairDaConta() {
+    localStorage.removeItem('cognitoIdToken');
+    localStorage.removeItem('cognitoUserEmail');
+    window.location.href = 'index.html';
+}
+
+function atualizarHeaderAuth() {
+    const container = document.getElementById('auth-header-slot');
+    if (!container) return;
+
+    const user = obterUsuarioLogado();
+    if (user) {
+        container.innerHTML = `
+            <span style="color: var(--text-muted); font-size: 13px;">🧙 ${user.email}</span>
+            <button onclick="sairDaConta()" class="btn-remover" style="border: 1px solid #444; padding: 5px 10px;">Sair</button>
+        `;
+    } else {
+        container.innerHTML = `<a href="login.html" style="color: var(--neon-accent);">Entrar / Criar Conta</a>`;
+    }
+}
+
+async function cadastrarUsuario(email, password) {
+    const cfg = await carregarConfig();
+    const res = await fetch(`https://cognito-idp.${cfg.region}.amazonaws.com/`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/x-amz-json-1.1',
+            'X-Amz-Target': 'AWSCognitoIdentityProviderService.SignUp',
+        },
+        body: JSON.stringify({
+            ClientId: cfg.clientId,
+            Username: email,
+            Password: password,
+            UserAttributes: [{ Name: 'email', Value: email }],
+        }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(traduzirErroCognito(data.message));
+    return data;
+}
+
+async function logarUsuario(email, password) {
+    const cfg = await carregarConfig();
+    const res = await fetch(`https://cognito-idp.${cfg.region}.amazonaws.com/`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/x-amz-json-1.1',
+            'X-Amz-Target': 'AWSCognitoIdentityProviderService.InitiateAuth',
+        },
+        body: JSON.stringify({
+            AuthFlow: 'USER_PASSWORD_AUTH',
+            ClientId: cfg.clientId,
+            AuthParameters: {
+                USERNAME: email,
+                PASSWORD: password,
+            },
+        }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(traduzirErroCognito(data.message));
+
+    const idToken = data.AuthenticationResult.IdToken;
+    localStorage.setItem('cognitoIdToken', idToken);
+    localStorage.setItem('cognitoUserEmail', email);
+    return idToken;
+}
+
+document.addEventListener('DOMContentLoaded', atualizarHeaderAuth);

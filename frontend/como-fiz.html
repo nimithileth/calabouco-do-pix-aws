@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calabouço do Pix | Arquitetura Serverless</title>
+    <meta name="description" content="Entenda a arquitetura serverless e orientada a eventos do Calabouço do Pix na AWS.">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <header>
+        <h1><a href="index.html">Calabouço do Pix</a></h1>
+        <div class="header-actions">
+            <div class="links-uteis" style="display: flex; align-items: center; gap: 15px;">
+                <a href="index.html">Vitrine</a>
+                <span id="auth-header-slot"></span>
+            </div>
+        </div>
+    </header>
+
+    <div class="container" style="max-width: 900px;">
+        <a href="index.html" class="voltar">← Voltar para a Vitrine</a>
+
+        <div class="coluna-form" style="margin-bottom: 24px;">
+            <h2>Arquitetura Serverless na AWS</h2>
+            <p style="color: var(--text-muted); line-height: 1.6; margin-bottom: 16px;">
+                O <strong>Calabouço do Pix</strong> evoluiu de uma loja estática para uma aplicação distribuída,
+                100% serverless e orientada a eventos na Amazon Web Services, provisionada como código através do
+                <strong>AWS CDK (TypeScript)</strong>.
+            </p>
+
+            <pre style="background: #0d0d12; border: 1px solid #2a2a35; border-radius: 8px; padding: 16px; overflow-x: auto; color: var(--neon-accent); font-size: 13px; line-height: 1.5;">
+[Navegador] ──▶ [Amazon S3 (Front-end)]
+     │
+     ├──▶ [Amazon Cognito] (Cadastro / Login + Token JWT)
+     │
+     └──▶ [API Gateway HTTP API]
+               ├── GET /products  ──▶ [Lambda: getProducts]  ──▶ [DynamoDB: CalaboucoProducts]
+               └── POST /orders   ──▶ [Lambda: createOrder]  ──▶ [DynamoDB: CalaboucoOrders]
+                                            │
+                                            ▼
+                                   [Amazon EventBridge]
+                                            │
+                                            ▼
+                                   [Lambda: processOrder] ──▶ Atualiza status do pedido
+            </pre>
+        </div>
+
+        <div class="coluna-form">
+            <h2>Componentes da Solução</h2>
+            <ul style="color: var(--text-muted); line-height: 1.8; padding-left: 20px;">
+                <li><strong style="color: #fff;">Amazon S3:</strong> Hospedagem dos arquivos estáticos e geração automática do <code>config.json</code> durante o deploy.</li>
+                <li><strong style="color: #fff;">Amazon Cognito:</strong> Autenticação de usuários e emissão de tokens JWT validados diretamente pelo API Gateway.</li>
+                <li><strong style="color: #fff;">Amazon API Gateway:</strong> Roteamento HTTP com CORS configurado e proteção da rota de checkout.</li>
+                <li><strong style="color: #fff;">AWS Lambda &amp; DynamoDB:</strong> Execução sob demanda em Node.js 20 e armazenamento NoSQL escalável.</li>
+                <li><strong style="color: #fff;">Amazon EventBridge:</strong> Desacoplamento entre a gravação do pedido e o processamento assíncrono.</li>
+            </ul>
+        </div>
+    </div>
+
+    <script src="auth.js"></script>
+</body>
+</html>

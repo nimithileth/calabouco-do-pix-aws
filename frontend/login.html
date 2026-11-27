@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calabouço do Pix | Acesso do Aventureiro</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <h1><a href="index.html">Calabouço do Pix</a></h1>
+        <div class="header-actions">
+            <div class="links-uteis"><a href="index.html">← Voltar para a Loja</a></div>
+        </div>
+    </header>
+
+    <div class="container" style="max-width: 460px;">
+        <div class="coluna-form">
+            <h2 id="titulo-auth">Entrar na Taverna</h2>
+            <p style="color: var(--text-muted); font-size: 14px; margin-bottom: 20px;">
+                Acesse sua conta para finalizar compras e receber seus pergaminhos.
+            </p>
+
+            <div class="metodo-pagamento">
+                <label class="metodo-opcao selecionado" id="tab-login" onclick="alternarModo('login')">
+                    <span class="metodo-texto">Já tenho conta</span>
+                </label>
+                <label class="metodo-opcao" id="tab-cadastro" onclick="alternarModo('cadastro')">
+                    <span class="metodo-texto">Criar conta</span>
+                </label>
+            </div>
+
+            <form id="form-auth" onsubmit="enviarAuth(event)">
+                <div class="form-group">
+                    <label for="auth-email">E-mail</label>
+                    <input type="email" id="auth-email" required placeholder="aventureiro@taverna.com">
+                </div>
+                <div class="form-group">
+                    <label for="auth-senha">Senha (mínimo 6 caracteres, letras e números)</label>
+                    <input type="password" id="auth-senha" required minlength="6" placeholder="••••••••">
+                </div>
+
+                <p id="auth-erro" style="color: #ff6b6b; font-size: 14px; display: none; margin-bottom: 15px;"></p>
+
+                <button type="submit" class="btn-confirmar" id="btn-auth-submit">Entrar</button>
+            </form>
+        </div>
+    </div>
+
+    <script src="auth.js"></script>
+    <script>
+        let modoAtual = 'login';
+
+        function alternarModo(modo) {
+            modoAtual = modo;
+            document.getElementById('auth-erro').style.display = 'none';
+            if (modo === 'login') {
+                document.getElementById('tab-login').classList.add('selecionado');
+                document.getElementById('tab-cadastro').classList.remove('selecionado');
+                document.getElementById('titulo-auth').textContent = 'Entrar na Taverna';
+                document.getElementById('btn-auth-submit').textContent = 'Entrar';
+            } else {
+                document.getElementById('tab-cadastro').classList.add('selecionado');
+                document.getElementById('tab-login').classList.remove('selecionado');
+                document.getElementById('titulo-auth').textContent = 'Novo Registro na Guilda';
+                document.getElementById('btn-auth-submit').textContent = 'Criar Conta e Entrar';
+            }
+        }
+
+        async function enviarAuth(event) {
+            event.preventDefault();
+            const email = document.getElementById('auth-email').value.trim();
+            const senha = document.getElementById('auth-senha').value;
+            const erroEl = document.getElementById('auth-erro');
+            const btn = document.getElementById('btn-auth-submit');
+
+            erroEl.style.display = 'none';
+            btn.disabled = true;
+            btn.textContent = 'Consultando oráculo...';
+
+            try {
+                if (modoAtual === 'cadastro') {
+                    await cadastrarUsuario(email, senha);
+                }
+                await logarUsuario(email, senha);
+
+                const params = new URLSearchParams(window.location.search);
+                window.location.href = params.get('redirect') || 'index.html';
+            } catch (err) {
+                erroEl.textContent = err.message;
+                erroEl.style.display = 'block';
+                btn.disabled = false;
+                btn.textContent = modoAtual === 'login' ? 'Entrar' : 'Criar Conta e Entrar';
+            }
+        }
+    </script>
+</body>
+</html>

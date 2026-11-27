@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calabouço do Pix | Checkout</title>
+    <meta name="description" content="Finalize sua compra no Calabouço do Pix de forma rápida e segura.">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <header>
+        <h1><a href="index.html">Calabouço do Pix</a></h1>
+        <div class="header-actions">
+            <div class="links-uteis" style="display: flex; align-items: center; gap: 15px;">
+                <span id="auth-header-slot"></span>
+            </div>
+        </div>
+    </header>
+
+    <div class="container checkout-grid">
+
+        <div class="coluna-form">
+            <h2>Dados de Pagamento</h2>
+
+            <div class="metodo-pagamento">
+                <label class="metodo-opcao selecionado" id="label-cartao" for="metodo-cartao">
+                    <input type="radio" name="metodo" id="metodo-cartao" value="cartao"
+                           checked onchange="trocarMetodo('cartao')">
+                    <span class="metodo-icone">💳</span>
+                    <span class="metodo-texto">Cartão de Crédito</span>
+                </label>
+                <label class="metodo-opcao" id="label-pix" for="metodo-pix">
+                    <input type="radio" name="metodo" id="metodo-pix" value="pix"
+                           onchange="trocarMetodo('pix')">
+                    <span class="metodo-icone">⚡</span>
+                    <span class="metodo-texto">
+                        PIX
+                        <span class="metodo-desconto-badge">5% OFF</span>
+                    </span>
+                </label>
+            </div>
+
+            <form id="form-checkout" onsubmit="finalizarCompra(event)">
+
+                <div id="campos-cartao">
+                    <div class="form-group">
+                        <label for="nome-cartao">Nome no Cartão</label>
+                        <input type="text" id="nome-cartao" placeholder="Ex: Aragorn Filho de Arathorn">
+                    </div>
+                    <div class="form-group">
+                        <label for="num-cartao">Número do Cartão (Fictício)</label>
+                        <input type="text" id="num-cartao" placeholder="0000 0000 0000 0000" maxlength="19">
+                    </div>
+                    <div style="display: flex; gap: 10px;">
+                        <div class="form-group" style="flex: 1;">
+                            <label for="validade">Validade</label>
+                            <input type="text" id="validade" placeholder="MM/AA" maxlength="5">
+                        </div>
+                        <div class="form-group" style="flex: 1;">
+                            <label for="cvv">CVV</label>
+                            <input type="text" id="cvv" placeholder="123" maxlength="3">
+                        </div>
+                    </div>
+                </div>
+
+                <div id="campos-pix" style="display: none;">
+                    <div class="pix-instrucoes">
+                        <div class="pix-qrcode" aria-label="QR Code fictício do PIX">
+                            <div class="qr-simulado">
+                                <div class="qr-inner">🏰</div>
+                            </div>
+                        </div>
+                        <p class="pix-chave-label">Chave PIX (fictícia)</p>
+                        <div class="pix-chave-box">
+                            <span id="pix-chave-texto">calabouco-do-pix@dungeon.com</span>
+                            <button type="button" class="btn-copiar" onclick="copiarChavePix()" aria-label="Copiar chave PIX">
+                                Copiar
+                            </button>
+                        </div>
+                        <p class="pix-nota">Escaneie o QR Code ou copie a chave.</p>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn-confirmar" id="btn-confirmar">
+                    Confirmar Pagamento
+                </button>
+            </form>
+        </div>
+
+        <div class="coluna-resumo">
+            <h2>Resumo do Pedido</h2>
+            <ul id="lista-resumo"></ul>
+            <div id="desconto-pix-linha" style="display: none;"
+                 class="desconto-pix-resumo">
+                <span>Desconto PIX (5%)</span>
+                <span id="valor-desconto-pix" style="color: var(--neon-accent);">— R$ 0,00</span>
+            </div>
+            <div class="total-box" id="total-resumo">R$ 0,00</div>
+            <a href="index.html" style="color: var(--text-muted); text-decoration: none; display: block; text-align: center; margin-top: 10px;">← Voltar para a Loja</a>
+        </div>
+
+    </div>
+
+    <div class="modal-sucesso" id="modal-sucesso-cartao" aria-live="assertive">
+        <h1>🎲 Compra Confirmada!</h1>
+        <p>Agradecemos por jogar seu dinheiro no Calabouço do Pix.</p>
+        <p>Preparando seus pergaminhos... Redirecionando para a taverna em 3 segundos.</p>
+        <div class="spinner" aria-hidden="true"></div>
+    </div>
+
+    <div class="modal-sucesso" id="modal-sucesso-pix" aria-live="assertive">
+        <h1>⚡ PIX Recebido!</h1>
+        <p>Que aventureiro esperto — economizou 5% pagando com PIX.</p>
+        <p>Seus pergaminhos estão a caminho... Redirecionando para a taverna em 3 segundos.</p>
+        <div class="spinner" aria-hidden="true"></div>
+    </div>
+
+    <script src="auth.js"></script>
+    <script>
+        let totalBruto = 0;
+        let itensAgrupadosGlobais = [];
+
+        document.addEventListener('DOMContentLoaded', () => {
+            if (!obterUsuarioLogado()) {
+                window.location.href = 'login.html?redirect=checkout.html';
+                return;
+            }
+
+            const carrinhoSalvo = localStorage.getItem('carrinhoCompras');
+
+            if (!carrinhoSalvo || carrinhoSalvo === '[]') {
+                window.location.href = 'index.html';
+                return;
+            }
+
+            const carrinho = JSON.parse(carrinhoSalvo);
+            const lista = document.getElementById('lista-resumo');
+            const totalElement = document.getElementById('total-resumo');
+
+            const agrupados = carrinho.reduce((acc, item) => {
+                const chave = item.tipo === 'assinatura'
+                    ? `${item.id}-${item.planoId}`
+                    : String(item.id);
+                const existente = acc.find(i => i._chave === chave);
+                if (existente) {
+                    existente.quantidade++;
+                } else {
+                    acc.push({ ...item, quantidade: 1, _chave: chave });
+                }
+                return acc;
+            }, []);
+
+            itensAgrupadosGlobais = agrupados;
+
+            agrupados.forEach(item => {
+                const subtotal = item.preco * item.quantidade;
+                totalBruto += subtotal;
+                const qtdLabel = item.quantidade > 1 ? ` (x${item.quantidade})` : '';
+                const subLabel = item.tipo === 'assinatura'
+                    ? `<small style="color: var(--text-muted); display: block;">Plano ${item.planoLabel}</small>`
+                    : '';
+                lista.innerHTML += `
+                    <li>
+                        <span>${item.nome}${qtdLabel}${subLabel}</span>
+                        <span>R$ ${subtotal.toFixed(2).replace('.', ',')}</span>
+                    </li>
+                `;
+            });
+
+            totalElement.innerText = `R$ ${totalBruto.toFixed(2).replace('.', ',')}`;
+        });
+
+        function trocarMetodo(metodo) {
+            const labelCartao = document.getElementById('label-cartao');
+            const labelPix    = document.getElementById('label-pix');
+            const camposCartao = document.getElementById('campos-cartao');
+            const camposPix    = document.getElementById('campos-pix');
+            const linhaDesconto = document.getElementById('desconto-pix-linha');
+            const valorDesconto = document.getElementById('valor-desconto-pix');
+            const totalElement  = document.getElementById('total-resumo');
+            const btnConfirmar  = document.getElementById('btn-confirmar');
+
+            if (metodo === 'pix') {
+                labelPix.classList.add('selecionado');
+                labelCartao.classList.remove('selecionado');
+                camposCartao.style.display = 'none';
+                camposPix.style.display = 'block';
+                btnConfirmar.textContent = 'Confirmar Pagamento via PIX';
+
+                const desconto = totalBruto * 0.05;
+                const totalComDesconto = totalBruto - desconto;
+                linhaDesconto.style.display = 'flex';
+                valorDesconto.textContent = `— R$ ${desconto.toFixed(2).replace('.', ',')}`;
+                totalElement.textContent = `R$ ${totalComDesconto.toFixed(2).replace('.', ',')}`;
+            } else {
+                labelCartao.classList.add('selecionado');
+                labelPix.classList.remove('selecionado');
+                camposCartao.style.display = 'block';
+                camposPix.style.display = 'none';
+                btnConfirmar.textContent = 'Confirmar Pagamento';
+
+                linhaDesconto.style.display = 'none';
+                totalElement.textContent = `R$ ${totalBruto.toFixed(2).replace('.', ',')}`;
+            }
+        }
+
+        function copiarChavePix() {
+            const chave = document.getElementById('pix-chave-texto').textContent;
+            navigator.clipboard.writeText(chave).then(() => {
+                const btn = document.querySelector('.btn-copiar');
+                btn.textContent = 'Copiado!';
+                btn.style.background = 'var(--neon-accent)';
+                btn.style.color = '#000';
+                setTimeout(() => {
+                    btn.textContent = 'Copiar';
+                    btn.style.background = '';
+                    btn.style.color = '';
+                }, 2000);
+            });
+        }
+
+        async function finalizarCompra(event) {
+            event.preventDefault();
+
+            const user = obterUsuarioLogado();
+            if (!user) {
+                window.location.href = 'login.html?redirect=checkout.html';
+                return;
+            }
+
+            const btnConfirmar = document.getElementById('btn-confirmar');
+            btnConfirmar.disabled = true;
+            btnConfirmar.textContent = 'Processando na AWS...';
+
+            const metodoPix = document.getElementById('metodo-pix').checked;
+            const desconto = metodoPix ? Number((totalBruto * 0.05).toFixed(2)) : 0;
+            const totalFinal = Number((totalBruto - desconto).toFixed(2));
+
+            try {
+                const cfg = await carregarConfig();
+                const res = await fetch(`${cfg.apiUrl}/orders`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${user.token}`,
+                    },
+                    body: JSON.stringify({
+                        itens: itensAgrupadosGlobais.map(i => ({
+                            id: i.id,
+                            nome: i.nome,
+                            quantidade: i.quantidade,
+                            precoUnitario: i.preco,
+                            tipo: i.tipo || 'jogo',
+                            planoLabel: i.planoLabel || null,
+                        })),
+                        metodoPagamento: metodoPix ? 'pix' : 'cartao',
+                        totalBruto: Number(totalBruto.toFixed(2)),
+                        desconto,
+                        totalFinal,
+                    }),
+                });
+
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.message || 'Erro ao enviar pedido.');
+
+                const modalId = metodoPix ? 'modal-sucesso-pix' : 'modal-sucesso-cartao';
+                const modal = document.getElementById(modalId);
+                modal.insertAdjacentHTML('beforeend', `<p style="color: var(--neon-accent); font-family: monospace;">Protocolo: ${data.orderId}</p>`);
+                modal.classList.add('ativo');
+
+                localStorage.removeItem('carrinhoCompras');
+
+                setTimeout(() => {
+                    window.location.href = 'index.html';
+                }, 3500);
+            } catch (err) {
+                alert('Falha ao finalizar pedido: ' + err.message);
+                btnConfirmar.disabled = false;
+                btnConfirmar.textContent = metodoPix ? 'Confirmar Pagamento via PIX' : 'Confirmar Pagamento';
+            }
+        }
+    </script>
+</body>
+</html>
