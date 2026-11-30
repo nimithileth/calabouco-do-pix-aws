@@ -1,9 +1,9 @@
 # 🏰 Calabouço do Pix - E-commerce Serverless na AWS
 
-Aplicação de e-commerce de jogos e assinaturas migrada para uma arquitetura **100% Serverless e orientada a eventos na AWS**, provisionada via **Infrastructure as Code (IaC)** com **AWS CDK (TypeScript)**.
+Aplicação de e-commerce de jogos e assinaturas construída sobre uma arquitetura **100% Serverless e orientada a eventos na AWS**, provisionada via **Infrastructure as Code (IaC)** com **AWS CDK (TypeScript)**, entregue com **Amazon S3 + Amazon CloudFront (OAC)** e invalidação automática de cache no deploy.
 
-🔗 **Loja Pública no Ar:** http://infrastack-calaboucositebucketd0d87e4d-wmnyd7qgszz8.s3-website-us-east-1.amazonaws.com  
-🔗 **Endpoint Base da API:** `https://bmue0jvxf4.execute-api.us-east-1.amazonaws.com`
+🔗 **Loja Pública no Ar (CloudFront HTTPS):** `[https://d3eiz2ykv9d06r.cloudfront.net](https://d3eiz2ykv9d06r.cloudfront.net)`  
+🔗 **Endpoint Base da API:** `[https://bmue0jvxf4.execute-api.us-east-1.amazonaws.com](https://bmue0jvxf4.execute-api.us-east-1.amazonaws.com)`
 
 ---
 
@@ -11,7 +11,8 @@ Aplicação de e-commerce de jogos e assinaturas migrada para uma arquitetura **
 
 ```mermaid
 flowchart TD
-    Cliente[Navegador do Cliente] -->|HTML / CSS / JS| S3[Amazon S3 - Static Website]
+    Cliente[Navegador do Cliente] -->|HTTPS / Cache de Borda| CF[Amazon CloudFront]
+    CF -->|Origin Access Control - OAC| S3[Amazon S3 - Bucket Privado]
     Cliente -->|Cadastro e Login| Cognito[Amazon Cognito User Pool]
     Cliente -->|GET /products| APIGW[Amazon API Gateway HTTP API]
     Cliente -->|POST /orders + JWT Token| APIGW
@@ -31,13 +32,20 @@ flowchart TD
 ```
 
 ### Serviços AWS Utilizados
-* **Amazon S3:** Hospedagem estática do front-end (`index.html`, `produto.html`, `login.html`, `checkout.html`, `como-fiz.html`, `style.css`, `app.js`, `auth.js`) e geração automática do `config.json` no momento do deploy.
-* **Amazon API Gateway (HTTP API):** Exposição das rotas REST (`GET /products` pública e `POST /orders` protegida por autorizador JWT) com configuração de CORS.
+* **Amazon S3:** Bucket privado (`BLOCK_ALL`) que armazena os arquivos estáticos do front-end e recebe o `config.json` gerado dinamicamente durante o deploy via `BucketDeployment`.
+* **Amazon CloudFront:** Distribuição CDN configurada com **Origin Access Control (OAC)** para acessar o S3 privado com segurança, redirecionamento forçado para **HTTPS** (`REDIRECT_TO_HTTPS`) e **invalidação automática de cache (`/*`)** a cada deploy do CDK.
+* **Amazon API Gateway (HTTP API):** Exposição das rotas REST (`GET /products` pública e `POST /orders` protegida por autorizador JWT) com CORS habilitado.
 * **AWS Lambda (Node.js 20):** Funções isoladas por responsabilidade (`getProducts`, `createOrder`, `processOrder` e `autoConfirmUser`).
-* **Amazon DynamoDB:** Banco NoSQL em modo *Pay-Per-Request* com duas tabelas: `CalaboucoProducts` (catálogo com 20 jogos e DLCs) e `CalaboucoOrders` (pedidos).
-* **Amazon EventBridge:** Barramento de eventos customizado (`CalaboucoEventBus`) que desacopla a criação do pedido do processamento assíncrono.
-* **Amazon Cognito:** Gestão de identidade, cadastro e autenticação de usuários com emissão de tokens JWT.
+* **Amazon DynamoDB:** Banco NoSQL em modo *Pay-Per-Request* com duas tabelas: `CalaboucoProducts` (catálogo) e `CalaboucoOrders` (pedidos).
+* **Amazon EventBridge:** Barramento de eventos customizado (`CalaboucoEventBus`) que desacopla a criação do pedido do processamento assíncrono via `OrderCreatedRule`.
+* **Amazon Cognito:** Gestão de identidade, cadastro e autenticação de usuários com confirmação automática no pré-cadastro (`autoConfirmUser`) e emissão de tokens JWT.
 * **AWS CDK (TypeScript):** Definição e provisionamento automatizado de toda a infraestrutura na nuvem.
+
+### Regras e Recursos do Front-end
+* **Controle de sessão e mochila/carrinho:** O carrinho (`carrinhoCompras` / `window.carrinho`) só opera com sessão autenticada no Cognito. Sem login, o carrinho é zerado, ações de compra/remoção/checkout exigem registro na guilda e o cabeçalho exibe o status dinâmico da **Mochila**.
+* **Proteção de perfil:** A página `perfil.html` bloqueia ficha, configurações e histórico quando não há sessão ativa.
+* **Camada temática de RPG (`dungeon-extras.js`):** Banner rotativo do mercador, portão etário com dupla confirmação para títulos restritos, metadados de faixa etária, nota no Metacritic, honrarias, lançamento e estúdio nos cards e na PDP, além de mural de análises com filtro, voto de utilidade e exclusão apenas das análises do próprio usuário logado.
+* **Histórico local no checkout:** Ao confirmar o pedido logada, o checkout registra o resumo em `calabouco_historico` no `localStorage`.
 
 ---
 
@@ -53,10 +61,14 @@ calabouco-do-pix-aws/
 ├── frontend/               # Interface Web estática
 │   ├── app.js
 │   ├── auth.js
+│   ├── carrinho.html
 │   ├── checkout.html
 │   ├── como-fiz.html
+│   ├── dados-critica.js
+│   ├── dungeon-extras.js
 │   ├── index.html
 │   ├── login.html
+│   ├── perfil.html
 │   ├── produto.html
 │   └── style.css
 ├── infra/                  # Infraestrutura como Código (AWS CDK)
@@ -70,20 +82,24 @@ calabouco-do-pix-aws/
 
 ---
 
-## 🚀 Como Reproduzir o Deploy
+## 🚀 Como Reproduzir o Deploy e Invalidar o Cache
 
 1. **Instalar dependências e subir a infraestrutura:**
-
    ```bash
    cd infra
    npm install
    cdk deploy
    ```
+   Ao final do deploy, o CDK exibe os outputs `LojaPublicaURL` (URL HTTPS do CloudFront) e `ApiEndpointURL`, além de executar a invalidação automática (`/*`) na distribuição.
 
 2. **Popular o catálogo inicial no DynamoDB:**
-
    ```bash
    cd ../scripts
    npm install @aws-sdk/client-dynamodb @aws-sdk/lib-dynamodb
    node seed.mjs
+   ```
+
+3. **Invalidação manual de cache no CloudFront (opcional, caso suba arquivos direto no S3 fora do CDK):**
+   ```bash
+   aws cloudfront create-invalidation --distribution-id <ID_DA_DISTRIBUICAO> --paths "/*"
    ```
