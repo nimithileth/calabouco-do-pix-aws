@@ -1,24 +1,24 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
+import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
+import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
+import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
-import * as events from 'aws-cdk-lib/aws-events';
-import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import * as integrations from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as authorizers from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
-import * as s3 from 'aws-cdk-lib/aws-s3';
-import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as path from 'path';
 
 export class InfraStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // =================================================================
-    // 1. BANCO DE DADOS (DYNAMODB)
-    // =================================================================
+    // 1. Tabelas DynamoDB
     const productsTable = new dynamodb.Table(this, 'ProductsTable', {
       tableName: 'CalaboucoProducts',
       partitionKey: { name: 'id', type: dynamodb.AttributeType.NUMBER },
@@ -33,29 +33,31 @@ export class InfraStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // =================================================================
-    // 2. AUTENTICAÇÃO (AMAZON COGNITO - LOGIN OPCIONAL)
-    // =================================================================
-    const autoConfirmFn = new lambda.Function(this, 'AutoConfirmUserFn', {
+    // 2. EventBridge Custom Bus
+    const eventBus = new events.EventBus(this, 'CalaboucoEventBus', {
+      eventBusName: 'CalaboucoEventBus',
+    });
+
+    // 3. Cognito + AutoConfirm Trigger
+    const autoConfirmUserFn = new lambda.Function(this, 'AutoConfirmUserFn', {
       runtime: lambda.Runtime.NODEJS_20_X,
       handler: 'autoConfirmUser.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
     });
 
     const userPool = new cognito.UserPool(this, 'CalaboucoUserPool', {
-      userPoolName: 'CalaboucoUsers',
       selfSignUpEnabled: true,
       signInAliases: { email: true },
       autoVerify: { email: true },
       passwordPolicy: {
         minLength: 6,
         requireLowercase: true,
-        requireDigits: true,
         requireUppercase: false,
+        requireDigits: true,
         requireSymbols: false,
       },
       lambdaTriggers: {
-        preSignUp: autoConfirmFn,
+        preSignUp: autoConfirmUserFn,
       },
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
@@ -63,19 +65,11 @@ export class InfraStack extends cdk.Stack {
     const userPoolClient = userPool.addClient('CalaboucoWebClient', {
       authFlows: {
         userPassword: true,
+        userSrp: true,
       },
     });
 
-    // =================================================================
-    // 3. BARRAMENTO DE EVENTOS (EVENTBRIDGE)
-    // =================================================================
-    const eventBus = new events.EventBus(this, 'CalaboucoEventBus', {
-      eventBusName: 'CalaboucoEventBus',
-    });
-
-    // =================================================================
-    // 4. FUNÇÕES LAMBDA DO BACK-END
-    // =================================================================
+    // 4. Lambdas de Produtos e Pedidos
     const getProductsFn = new lambda.Function(this, 'GetProductsFn', {
       runtime: lambda.Runtime.NODEJS_20_X,
       handler: 'getProducts.handler',
@@ -84,6 +78,7 @@ export class InfraStack extends cdk.Stack {
         PRODUCTS_TABLE: productsTable.tableName,
       },
     });
+    productsTable.grantReadData(getProductsFn);
 
     const createOrderFn = new lambda.Function(this, 'CreateOrderFn', {
       runtime: lambda.Runtime.NODEJS_20_X,
@@ -94,6 +89,8 @@ export class InfraStack extends cdk.Stack {
         EVENT_BUS_NAME: eventBus.eventBusName,
       },
     });
+    ordersTable.grantWriteData(createOrderFn);
+    eventBus.grantPutEventsTo(createOrderFn);
 
     const processOrderFn = new lambda.Function(this, 'ProcessOrderFn', {
       runtime: lambda.Runtime.NODEJS_20_X,
@@ -103,28 +100,18 @@ export class InfraStack extends cdk.Stack {
         ORDERS_TABLE: ordersTable.tableName,
       },
     });
+    ordersTable.grantReadWriteData(processOrderFn);
 
-    // Permissões mínimas entre as Lambdas, o banco e o EventBridge
-    productsTable.grantReadData(getProductsFn);
-    ordersTable.grantWriteData(createOrderFn);
-    eventBus.grantPutEventsTo(createOrderFn);
-    ordersTable.grantWriteData(processOrderFn);
-
-    // Regra do EventBridge: quando sair "OrderCreated", acorda a processOrderFn
-    new events.Rule(this, 'OrderCreatedRule', {
+    const orderCreatedRule = new events.Rule(this, 'OrderCreatedRule', {
       eventBus,
       eventPattern: {
-        source: ['calabouco.orders'],
         detailType: ['OrderCreated'],
       },
-      targets: [new targets.LambdaFunction(processOrderFn)],
     });
+    orderCreatedRule.addTarget(new targets.LambdaFunction(processOrderFn));
 
-    // =================================================================
-    // 5. API GATEWAY (HTTP API + CORS + AUTORIZADOR COGNITO)
-    // =================================================================
+    // 5. API Gateway HTTP API
     const httpApi = new apigwv2.HttpApi(this, 'CalaboucoHttpApi', {
-      apiName: 'CalaboucoApi',
       corsPreflight: {
         allowOrigins: ['*'],
         allowMethods: [
@@ -136,69 +123,63 @@ export class InfraStack extends cdk.Stack {
       },
     });
 
-    const cognitoAuthorizer = new authorizers.HttpUserPoolAuthorizer(
+    const authorizer = new authorizers.HttpUserPoolAuthorizer(
       'CalaboucoAuthorizer',
       userPool,
       { userPoolClients: [userPoolClient] }
     );
 
-    // Rota pública: qualquer visitante vê os jogos
     httpApi.addRoutes({
       path: '/products',
       methods: [apigwv2.HttpMethod.GET],
       integration: new integrations.HttpLambdaIntegration('GetProductsIntegration', getProductsFn),
     });
 
-    // Rota protegida: exige login para fechar compra
     httpApi.addRoutes({
       path: '/orders',
       methods: [apigwv2.HttpMethod.POST],
       integration: new integrations.HttpLambdaIntegration('CreateOrderIntegration', createOrderFn),
-      authorizer: cognitoAuthorizer,
+      authorizer,
     });
 
-    // =================================================================
-    // 6. HOSPEDAGEM DO FRONT-END (AMAZON S3 STATIC WEBSITE)
-    // =================================================================
+    // 6. Bucket S3 Privado + CloudFront com OAC
     const siteBucket = new s3.Bucket(this, 'CalaboucoSiteBucket', {
-      websiteIndexDocument: 'index.html',
-      websiteErrorDocument: 'index.html',
-      publicReadAccess: true,
-      blockPublicAccess: new s3.BlockPublicAccess({
-        blockPublicAcls: false,
-        blockPublicPolicy: false,
-        ignorePublicAcls: false,
-        restrictPublicBuckets: false,
-      }),
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
     });
 
-    // Sobe os arquivos de ../frontend e gera o config.json automaticamente com os IDs reais
+    const distribution = new cloudfront.Distribution(this, 'CalaboucoDistribution', {
+      defaultBehavior: {
+        origin: origins.S3BucketOrigin.withOriginAccessControl(siteBucket),
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+      },
+      defaultRootObject: 'index.html',
+    });
+
+    // 7. Deploy do Front-end + Invalidação de Cache no CloudFront
     new s3deploy.BucketDeployment(this, 'DeployFrontend', {
       sources: [
         s3deploy.Source.asset(path.join(__dirname, '../../frontend')),
         s3deploy.Source.jsonData('config.json', {
           apiUrl: httpApi.apiEndpoint,
-          region: this.region,
           userPoolId: userPool.userPoolId,
           clientId: userPoolClient.userPoolClientId,
+          region: this.region,
         }),
       ],
       destinationBucket: siteBucket,
+      distribution,
+      distributionPaths: ['/*'],
     });
 
-    // =================================================================
-    // 7. SAÍDAS NO TERMINAL (LINKS IMPORTANTES)
-    // =================================================================
-    new cdk.CfnOutput(this, 'LojaPublicaURL', {
-      value: siteBucket.bucketWebsiteUrl,
-      description: 'URL publica da loja no S3',
-    });
-
+    // Outputs
     new cdk.CfnOutput(this, 'ApiEndpointURL', {
       value: httpApi.apiEndpoint,
-      description: 'URL base do API Gateway',
+    });
+
+    new cdk.CfnOutput(this, 'LojaPublicaURL', {
+      value: `https://${distribution.distributionDomainName}`,
     });
   }
 }
