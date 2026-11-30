@@ -41,9 +41,27 @@ function obterUsuarioLogado() {
     return { token, email };
 }
 
-function sairDaConta() {
+function limparSessaoECarrinho() {
     localStorage.removeItem('cognitoIdToken');
     localStorage.removeItem('cognitoUserEmail');
+    localStorage.removeItem('carrinhoCompras');
+    localStorage.removeItem('carrinho');
+    localStorage.removeItem('cart');
+    localStorage.removeItem('calabouco_cupom');
+
+    if (Array.isArray(window.carrinho)) {
+        window.carrinho.length = 0;
+    }
+    if (typeof carrinho !== 'undefined' && Array.isArray(carrinho)) {
+        carrinho = [];
+    }
+    if (typeof atualizarCarrinhoHTML === 'function') {
+        atualizarCarrinhoHTML();
+    }
+}
+
+function sairDaConta() {
+    limparSessaoECarrinho();
     window.location.href = 'index.html';
 }
 
@@ -55,7 +73,7 @@ function atualizarHeaderAuth() {
     if (user) {
         container.innerHTML = `
             <span style="color: var(--text-muted); font-size: 13px;">🧙 ${user.email}</span>
-            <button onclick="sairDaConta()" class="btn-remover" style="border: 1px solid #444; padding: 5px 10px;">Sair</button>
+            <button type="button" onclick="sairDaConta()" class="btn-remover" style="border: 1px solid #444; padding: 5px 10px;">Sair</button>
         `;
     } else {
         container.innerHTML = `<a href="login.html" style="color: var(--neon-accent);">Entrar / Criar Conta</a>`;

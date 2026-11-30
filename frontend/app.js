@@ -1,16 +1,62 @@
 // Catálogo completo carregado pela API da AWS — compartilhado entre todas as funções
 let produtosGlobais = [];
 
-// Carrinho persistido no localStorage para sobreviver a trocas de página
-let carrinho = JSON.parse(localStorage.getItem('carrinhoCompras')) || [];
+// Carrinho só existe enquanto houver sessão ativa; sem login fica zerado
+let carrinho = (typeof obterUsuarioLogado === 'function' && obterUsuarioLogado())
+    ? (JSON.parse(localStorage.getItem('carrinhoCompras')) || [])
+    : [];
 
+window.carrinho = carrinho;
+
+function exigirContaParaAcao(mensagem) {
+    if (typeof obterUsuarioLogado === 'function' && obterUsuarioLogado()) {
+        return true;
+    }
+    alert(mensagem || 'A porta só abre pra quem tem registro na guilda. Faz teu login primeiro.');
+    window.location.href = 'login.html';
+    return false;
+}
+
+function persistirCarrinhoAtivo() {
+    if (typeof obterUsuarioLogado === 'function' && !obterUsuarioLogado()) {
+        carrinho = [];
+        window.carrinho = carrinho;
+        localStorage.removeItem('carrinhoCompras');
+        return;
+    }
+    window.carrinho = carrinho;
+    localStorage.setItem('carrinhoCompras', JSON.stringify(carrinho));
+}
+
+function sincronizarMochilaCabecalho() {
+    const logado = typeof obterUsuarioLogado === 'function' && Boolean(obterUsuarioLogado());
+    const btnMochila = document.querySelector('.dungeon-header-cart-btn');
+    if (!btnMochila) return;
+
+    if (logado) {
+        const qtd = Array.isArray(carrinho) ? carrinho.length : 0;
+        btnMochila.href = 'carrinho.html';
+        btnMochila.textContent = `Mochila (${qtd})`;
+        btnMochila.onclick = null;
+    } else {
+        btnMochila.href = 'login.html';
+        btnMochila.textContent = 'Juramentar-se para abrir a mochila';
+    }
+}
 
 // =============================================================
 // INICIALIZAÇÃO
 // =============================================================
 
 document.addEventListener('DOMContentLoaded', async () => {
+    if (typeof obterUsuarioLogado === 'function' && !obterUsuarioLogado()) {
+        carrinho = [];
+        window.carrinho = carrinho;
+        localStorage.removeItem('carrinhoCompras');
+    }
+
     atualizarCarrinhoHTML();
+    setTimeout(sincronizarMochilaCabecalho, 50);
 
     try {
         const cfg = await carregarConfig();
@@ -79,6 +125,10 @@ function renderizarVitrine(produtos) {
             </div>
         `;
     });
+
+    if (typeof window.reinjetarMetadadosVitrine === 'function') {
+        window.reinjetarMetadadosVitrine();
+    }
 }
 
 function filtrarProdutos() {
@@ -155,6 +205,8 @@ function renderizarSecaoDLCs(produto) {
 }
 
 function adicionarDLCAoCarrinho(produtoId, dlcId) {
+    if (!exigirContaParaAcao('A porta só abre pra quem tem registro na guilda. Faz teu login primeiro.')) return;
+
     const produto = produtosGlobais.find(p => p.id === produtoId);
     if (!produto || !produto.dlcs) return;
 
@@ -168,7 +220,7 @@ function adicionarDLCAoCarrinho(produtoId, dlcId) {
         tipo: 'dlc'
     });
 
-    localStorage.setItem('carrinhoCompras', JSON.stringify(carrinho));
+    persistirCarrinhoAtivo();
     atualizarCarrinhoHTML();
     abrirCarrinho();
 }
@@ -226,6 +278,8 @@ function selecionarPlano(produtoId, planoId) {
 }
 
 function adicionarAssinaturaAoCarrinho(produtoId) {
+    if (!exigirContaParaAcao('A porta só abre pra quem tem registro na guilda. Faz teu login primeiro.')) return;
+
     const produto = produtosGlobais.find(p => p.id === produtoId);
     if (!produto) return;
 
@@ -244,7 +298,7 @@ function adicionarAssinaturaAoCarrinho(produtoId) {
         tipo: 'assinatura'
     });
 
-    localStorage.setItem('carrinhoCompras', JSON.stringify(carrinho));
+    persistirCarrinhoAtivo();
     atualizarCarrinhoHTML();
     abrirCarrinho();
 }
@@ -255,16 +309,21 @@ function adicionarAssinaturaAoCarrinho(produtoId) {
 // =============================================================
 
 function adicionarAoCarrinho(idProduto) {
+    if (!exigirContaParaAcao('A porta só abre pra quem tem registro na guilda. Faz teu login primeiro.')) return;
+
     const produto = produtosGlobais.find(p => p.id === idProduto);
     if (!produto) return;
 
     carrinho.push(produto);
-    localStorage.setItem('carrinhoCompras', JSON.stringify(carrinho));
+    persistirCarrinhoAtivo();
     atualizarCarrinhoHTML();
     abrirCarrinho();
 }
 
 function atualizarCarrinhoHTML() {
+    window.carrinho = carrinho;
+    sincronizarMochilaCabecalho();
+
     const lista = document.getElementById('lista-carrinho');
     const totalElement = document.getElementById('total-carrinho');
     const contador = document.getElementById('cart-count');
@@ -299,8 +358,10 @@ function atualizarCarrinhoHTML() {
 }
 
 function removerDoCarrinho(index) {
+    if (!exigirContaParaAcao('A porta só abre pra quem tem registro na guilda. Faz teu login primeiro.')) return;
+
     carrinho.splice(index, 1);
-    localStorage.setItem('carrinhoCompras', JSON.stringify(carrinho));
+    persistirCarrinhoAtivo();
     atualizarCarrinhoHTML();
 }
 
@@ -315,6 +376,8 @@ function toggleCarrinho() {
 }
 
 function iniciarCheckout() {
+    if (!exigirContaParaAcao('A porta só abre pra quem tem registro na guilda. Faz teu login primeiro.')) return;
+
     if (carrinho.length === 0) {
         alert('Adicione pelo menos um RPG ao grimório antes de finalizar!');
         return;

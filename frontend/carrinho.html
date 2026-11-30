@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mochila de Saque - Calabouço do Pix</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <h1><a href="index.html">Calabouço do Pix</a></h1>
+        <div class="header-actions">
+            <nav class="links-uteis">
+                <a href="index.html">Vitrine</a>
+                <a href="carrinho.html" style="color: var(--torch-amber);">Meu Carrinho</a>
+                <a href="perfil.html">Ficha do Aventureiro</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="container">
+        <a href="index.html" class="btn-voltar">&larr; Voltar para as Alcovas da Masmorra</a>
+
+        <div class="dungeon-banner-titulo">
+            <div>
+                <h2>Mochila de Saque &mdash; Confirmação de Pedido</h2>
+                <p>Confere tuas relíquias, ajusta as quantidades e sela o pacto antes de descer para o pagamento.</p>
+            </div>
+            <span class="badge-assinatura" style="margin:0;">Inventário da Expedição</span>
+        </div>
+
+        <div class="dungeon-divider">Relíquias Selecionadas</div>
+
+        <div class="carrinho-page-grid">
+            <section class="carrinho-itens-coluna" id="lista-carrinho-pagina"></section>
+
+            <aside class="coluna-resumo">
+                <h2>Resumo do Saque</h2>
+
+                <div class="cupom-box">
+                    <input type="text" id="input-cupom" placeholder="Cupom (ex: MASMORRA10)">
+                    <button type="button" id="btn-aplicar-cupom">Aplicar</button>
+                </div>
+                <p id="msg-cupom" style="font-size:12px; color:var(--torch-amber); margin:0 0 12px 0;"></p>
+
+                <div class="desconto-pix-resumo">
+                    <span>Subtotal das Relíquias</span>
+                    <span id="resumo-subtotal">R$ 0,00</span>
+                </div>
+                <div class="desconto-pix-resumo" id="linha-desconto-cupom" style="display:none;">
+                    <span>Desconto do Cupom (10%)</span>
+                    <span id="resumo-desconto" style="color:#66c0f4;">- R$ 0,00</span>
+                </div>
+                <div class="desconto-pix-resumo">
+                    <span>Tributo da Masmorra</span>
+                    <span style="color:#66c0f4;">Isento</span>
+                </div>
+
+                <div class="total-box" style="margin-top:16px;">
+                    Total: <span id="resumo-total-final">R$ 0,00</span>
+                </div>
+
+                <button type="button" class="btn-confirmar" id="btn-ir-checkout">
+                    Confirmar Pedido e Pagar &rarr;
+                </button>
+                <button type="button" class="btn-add" id="btn-limpar-mochila" style="margin-top:10px; font-size:12px;">
+                    Esvaziar Mochila
+                </button>
+            </aside>
+        </div>
+    </main>
+
+    <script src="dungeon-extras.js"></script>
+    <script>
+        (function () {
+            const CHAVE_CARRINHO = 'carrinhoCompras';
+
+            function lerCarrinho() {
+                try {
+                    const dados = JSON.parse(localStorage.getItem(CHAVE_CARRINHO) || '[]');
+                    return Array.isArray(dados) ? dados : [];
+                } catch (e) {
+                    return [];
+                }
+            }
+
+            function salvarCarrinho(lista) {
+                localStorage.setItem(CHAVE_CARRINHO, JSON.stringify(lista));
+            }
+
+            function formatarBRL(valor) {
+                return Number(valor || 0).toLocaleString('pt-BR', {
+                    style: 'currency',
+                    currency: 'BRL'
+                });
+            }
+
+            let cupomAtivo = localStorage.getItem('calabouco_cupom') === 'MASMORRA10';
+
+            function renderizarPaginaCarrinho() {
+                const container = document.getElementById('lista-carrinho-pagina');
+                const itens = lerCarrinho();
+
+                if (itens.length === 0) {
+                    container.innerHTML = `
+                        <div class="section-card" style="text-align:center;">
+                            <h2>Tua mochila está vazia</h2>
+                            <p style="color:var(--text-muted);">Nenhuma relíquia foi saqueada ainda nas profundezas do calabouço.</p>
+                            <a href="index.html" class="btn-revisar-carrinho" style="max-width:260px; margin:16px auto 0;">Explorar Vitrine</a>
+                        </div>
+                    `;
+                    document.getElementById('resumo-subtotal').textContent = formatarBRL(0);
+                    document.getElementById('resumo-total-final').textContent = formatarBRL(0);
+                    document.getElementById('linha-desconto-cupom').style.display = 'none';
+                    document.getElementById('btn-ir-checkout').disabled = true;
+                    document.getElementById('btn-ir-checkout').style.opacity = '0.5';
+                    return;
+                }
+
+                document.getElementById('btn-ir-checkout').disabled = false;
+                document.getElementById('btn-ir-checkout').style.opacity = '1';
+
+                const agrupados = [];
+                itens.forEach((item, idx) => {
+                    const nome = item.nome || 'Relíquia Misteriosa';
+                    const plano = item.planoLabel || item.plano || '';
+                    const preco = Number(item.preco ?? 0);
+                    const qtd = Number(item.quantidade || 1);
+                    const existente = agrupados.find(g => g.nome === nome && g.plano === plano);
+                    if (existente) {
+                        existente.qtd += qtd;
+                    } else {
+                        agrupados.push({ nome, plano, preco, qtd, raw: item, idx });
+                    }
+                });
+
+                let subtotal = 0;
+                container.innerHTML = agrupados.map((item, index) => {
+                    const totalItem = item.preco * item.qtd;
+                    subtotal += totalItem;
+                    return `
+                        <div class="carrinho-item-card">
+                            <div class="carrinho-item-info">
+                                <h3>${item.nome}</h3>
+                                <div class="carrinho-item-meta">
+                                    ${item.plano ? `Plano: <strong>${item.plano}</strong> &bull; ` : ''}
+                                    Valor unitário: ${formatarBRL(item.preco)}
+                                </div>
+                            </div>
+                            <div class="qtd-controle">
+                                <button type="button" data-acao="menos" data-index="${index}">-</button>
+                                <span>${item.qtd}</span>
+                                <button type="button" data-acao="mais" data-index="${index}">+</button>
+                            </div>
+                            <div class="carrinho-item-preco">${formatarBRL(totalItem)}</div>
+                            <button type="button" class="btn-remover" data-acao="remover" data-index="${index}" title="Descartar relíquia">&#10005;</button>
+                        </div>
+                    `;
+                }).join('');
+
+                const desconto = cupomAtivo ? subtotal * 0.10 : 0;
+                const totalFinal = Math.max(0, subtotal - desconto);
+
+                document.getElementById('resumo-subtotal').textContent = formatarBRL(subtotal);
+                if (cupomAtivo) {
+                    document.getElementById('linha-desconto-cupom').style.display = 'flex';
+                    document.getElementById('resumo-desconto').textContent = '- ' + formatarBRL(desconto);
+                    document.getElementById('msg-cupom').textContent = 'Cupom MASMORRA10 ativo (10% de desconto).';
+                } else {
+                    document.getElementById('linha-desconto-cupom').style.display = 'none';
+                }
+                document.getElementById('resumo-total-final').textContent = formatarBRL(totalFinal);
+
+                container.querySelectorAll('button[data-acao]').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const i = Number(btn.dataset.index);
+                        const acao = btn.dataset.acao;
+                        const alvo = agrupados[i];
+                        if (!alvo) return;
+
+                        if (acao === 'mais') alvo.qtd += 1;
+                        if (acao === 'menos') alvo.qtd -= 1;
+                        if (acao === 'remover') alvo.qtd = 0;
+
+                        const novaLista = [];
+                        agrupados.forEach(g => {
+                            for (let c = 0; c < g.qtd; c++) {
+                                const copia = Object.assign({}, g.raw);
+                                delete copia.quantidade;
+                                novaLista.push(copia);
+                            }
+                        });
+                        salvarCarrinho(novaLista);
+                        renderizarPaginaCarrinho();
+                    });
+                });
+            }
+
+            document.getElementById('btn-aplicar-cupom').addEventListener('click', () => {
+                const val = document.getElementById('input-cupom').value.trim().toUpperCase();
+                if (val === 'MASMORRA10') {
+                    cupomAtivo = true;
+                    localStorage.setItem('calabouco_cupom', 'MASMORRA10');
+                    renderizarPaginaCarrinho();
+                } else {
+                    cupomAtivo = false;
+                    localStorage.removeItem('calabouco_cupom');
+                    document.getElementById('msg-cupom').textContent = 'Runa inválida. Tenta MASMORRA10.';
+                    renderizarPaginaCarrinho();
+                }
+            });
+
+            document.getElementById('btn-limpar-mochila').addEventListener('click', () => {
+                salvarCarrinho([]);
+                renderizarPaginaCarrinho();
+            });
+
+            document.getElementById('btn-ir-checkout').addEventListener('click', () => {
+                if (lerCarrinho().length > 0) {
+                    window.location.href = 'checkout.html';
+                }
+            });
+
+            renderizarPaginaCarrinho();
+        })();
+    </script>
+</body>
+</html>

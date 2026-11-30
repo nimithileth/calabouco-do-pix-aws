@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ficha do Aventureiro - Calabouço do Pix</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <h1><a href="index.html">Calabouço do Pix</a></h1>
+        <div class="header-actions">
+            <nav class="links-uteis">
+                <a href="index.html">Vitrine</a>
+                <a href="carrinho.html">Meu Carrinho</a>
+                <a href="perfil.html" style="color: var(--torch-amber);">Ficha do Aventureiro</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="container">
+        <a href="index.html" class="btn-voltar">&larr; Voltar para a Vitrine</a>
+
+        <div class="dungeon-banner-titulo">
+            <div>
+                <h2>Ficha do Aventureiro</h2>
+                <p>Forja tua identidade nas catacumbas: escolhe teu brasão, alcunha e classe na guilda.</p>
+            </div>
+            <span class="badge-assinatura" style="margin:0;">Registro da Guilda</span>
+        </div>
+
+        <div class="perfil-grid">
+            <aside class="perfil-card-avatar">
+                <div class="avatar-frame">
+                    <img id="preview-avatar" alt="Avatar do Aventureiro">
+                </div>
+
+                <h3 id="preview-nome" style="margin: 0 0 6px 0; color: var(--torch-amber); font-size: 22px;">
+                    Andarilho Sem Nome
+                </h3>
+                <div class="perfil-classe-badge" id="preview-classe">Paladino do PIX</div>
+                <p id="preview-bio" style="font-size: 13.5px; color: var(--text-muted); font-style: italic; margin: 0 0 16px 0;">
+                    "Desço às masmorras em busca de relíquias digitais e desconto à vista."
+                </p>
+
+                <label for="upload-avatar" class="btn-revisar-carrinho" style="margin-bottom: 12px;">
+                    Enviar Retrato Personalizado
+                </label>
+                <input type="file" id="upload-avatar" accept="image/*" style="display:none;">
+
+                <p style="font-size: 11.5px; color: var(--text-muted); margin: 10px 0 6px 0; text-transform: uppercase; letter-spacing: 0.6px;">
+                    Ou escolhe um arquétipo da masmorra:
+                </p>
+                <div class="avatar-presets" id="lista-presets"></div>
+            </aside>
+
+            <section class="perfil-form-coluna">
+                <h2>Pergaminho de Identidade</h2>
+
+                <form id="form-perfil">
+                    <div class="form-group">
+                        <label for="perfil-nome">Nome de Usuário / Alcunha</label>
+                        <input type="text" id="perfil-nome" maxlength="32" placeholder="Ex: Nimithileth, Cavaleiro das Sombras...">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="perfil-classe">Classe na Guilda</label>
+                        <select id="perfil-classe">
+                            <option value="Paladino do PIX">Paladino do PIX</option>
+                            <option value="Arquimago das Catacumbas">Arquimago das Catacumbas</option>
+                            <option value="Ladino Colecionador">Ladino Colecionador</option>
+                            <option value="Bárbaro da Forja">Bárbaro da Forja</option>
+                            <option value="Necromante de Ofertas">Necromante de Ofertas</option>
+                            <option value="Bardo Errante">Bardo Errante</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="perfil-reino">Reino / Cidadela de Origem</label>
+                        <input type="text" id="perfil-reino" maxlength="48" placeholder="Ex: Cidadela de Ferro, Terras do Sul...">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="perfil-bio">Juramento ou Lema</label>
+                        <textarea id="perfil-bio" rows="3" maxlength="160" placeholder="Escreve teu lema de expedição..."></textarea>
+                    </div>
+
+                    <button type="submit" class="btn-confirmar">Selar Ficha no Pergaminho</button>
+                    <p id="perfil-feedback" style="color: #66c0f4; font-size: 13.5px; margin-top: 10px;"></p>
+                </form>
+
+                <div class="dungeon-divider">Crônicas e Saques</div>
+
+                <div class="perfil-stats-grid">
+                    <div class="stat-box">
+                        <strong id="stat-mochila">0</strong>
+                        <span>Itens na Mochila</span>
+                    </div>
+                    <div class="stat-box">
+                        <strong id="stat-pedidos">0</strong>
+                        <span>Expedições Concluídas</span>
+                    </div>
+                    <div class="stat-box">
+                        <strong id="stat-ouro">R$ 0,00</strong>
+                        <span>Ouro Investido</span>
+                    </div>
+                </div>
+
+                <div id="historico-pedidos-box"></div>
+            </section>
+        </div>
+    </main>
+
+    <script src="dungeon-extras.js"></script>
+    <script>
+        (function () {
+            const AVATARES_RPG = [
+                {
+                    id: 'cavaleiro',
+                    nome: 'Cavaleiro',
+                    svg: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%23141822'/%3E%3Cpath fill='%23788296' d='M5 2h6v2H5zM4 4h8v6H4zM5 10h6v3H5z'/%3E%3Cpath fill='%23b8c2d4' d='M6 3h4v1H6zM5 4h2v5H5z'/%3E%3Cpath fill='%23101218' d='M5 6h6v2H5zM7 8h2v2H7z'/%3E%3Cpath fill='%23ff9e2c' d='M6 6h1v1H6zM9 6h1v1H9zM7 1h2v1H7z'/%3E%3Cpath fill='%238f2424' d='M3 13h10v3H3z'/%3E%3C/svg%3E"
+                },
+                {
+                    id: 'mago',
+                    nome: 'Arquimago',
+                    svg: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%23121420'/%3E%3Cpath fill='%233d2b6b' d='M7 1h2v2H7zM6 3h4v2H6zM4 5h8v2H4zM3 7h10v1H3z'/%3E%3Cpath fill='%23ff9e2c' d='M4 6h8v1H4z'/%3E%3Cpath fill='%23e8cbb1' d='M5 8h6v4H5z'/%3E%3Cpath fill='%2366c0f4' d='M6 9h1v1H6zM9 9h1v1H9z'/%3E%3Cpath fill='%23cfd6e6' d='M5 12h6v3H5z'/%3E%3C/svg%3E"
+                },
+                {
+                    id: 'ladino',
+                    nome: 'Ladino',
+                    svg: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%23111318'/%3E%3Cpath fill='%23232733' d='M5 2h6v2H5zM4 4h8v8H4zM3 12h10v4H3z'/%3E%3Cpath fill='%23101116' d='M5 5h6v4H5z'/%3E%3Cpath fill='%23ffbe3b' d='M6 7h1v1H6zM9 7h1v1H9z'/%3E%3Cpath fill='%23593a24' d='M5 9h6v2H5z'/%3E%3C/svg%3E"
+                },
+                {
+                    id: 'necromante',
+                    nome: 'Necromante',
+                    svg: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%230e1214'/%3E%3Cpath fill='%231c2926' d='M4 2h8v11H4zM3 13h10v3H3z'/%3E%3Cpath fill='%23dcd6c8' d='M6 5h4v5H6z'/%3E%3Cpath fill='%234de6a8' d='M6 7h1v1H6zM9 7h1v1H9z'/%3E%3Cpath fill='%23101415' d='M7 9h2v1H7z'/%3E%3C/svg%3E"
+                },
+                {
+                    id: 'barbaro',
+                    nome: 'Bárbaro',
+                    svg: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%23191210'/%3E%3Cpath fill='%23dcd6c8' d='M3 3h1v3H3zM12 3h1v3h-1z'/%3E%3Cpath fill='%234a5160' d='M4 4h8v2H4z'/%3E%3Cpath fill='%23d9a882' d='M5 6h6v5H5z'/%3E%3Cpath fill='%2359331d' d='M4 8h1v4H4zM11 8h1v4h-1zM5 10h6v3H5z'/%3E%3Cpath fill='%238f2424' d='M3 13h10v3H3z'/%3E%3C/svg%3E"
+                },
+                {
+                    id: 'clerigo',
+                    nome: 'Clérigo',
+                    svg: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%23161412'/%3E%3Cpath fill='%23e5a93c' d='M5 2h6v2H5zM7 4h2v2H7z'/%3E%3Cpath fill='%23e8cbb1' d='M5 6h6v5H5z'/%3E%3Cpath fill='%23ff9e2c' d='M6 7h1v1H6zM9 7h1v1H9z'/%3E%3Cpath fill='%23ece6dc' d='M3 11h10v5H3z'/%3E%3Cpath fill='%23e5a93c' d='M7 11h2v5H7z'/%3E%3C/svg%3E"
+                }
+            ];
+
+            function lerPerfil() {
+                try {
+                    return JSON.parse(localStorage.getItem('calabouco_perfil') || 'null') || {
+                        nome: 'Andarilho Sem Nome',
+                        classe: 'Paladino do PIX',
+                        reino: 'Profundezas do Calabouço',
+                        bio: 'Desço às masmorras em busca de relíquias digitais e desconto à vista.',
+                        avatar: AVATARES_RPG[0].svg
+                    };
+                } catch (e) {
+                    return {
+                        nome: 'Andarilho Sem Nome',
+                        classe: 'Paladino do PIX',
+                        reino: 'Profundezas do Calabouço',
+                        bio: '',
+                        avatar: AVATARES_RPG[0].svg
+                    };
+                }
+            }
+
+            function salvarPerfil(perfil) {
+                localStorage.setItem('calabouco_perfil', JSON.stringify(perfil));
+                if (window.atualizarChipPerfilCabecalho) {
+                    window.atualizarChipPerfilCabecalho();
+                }
+            }
+
+            let perfilAtual = lerPerfil();
+
+            function atualizarTela() {
+                document.getElementById('preview-avatar').src = perfilAtual.avatar || AVATARES_RPG[0].svg;
+                document.getElementById('preview-nome').textContent = perfilAtual.nome || 'Andarilho Sem Nome';
+                document.getElementById('preview-classe').textContent = perfilAtual.classe || 'Paladino do PIX';
+                document.getElementById('preview-bio').textContent = perfilAtual.bio
+                    ? `"${perfilAtual.bio}"`
+                    : '"Pronto para explorar a próxima masmorra."';
+
+                document.getElementById('perfil-nome').value = perfilAtual.nome || '';
+                document.getElementById('perfil-classe').value = perfilAtual.classe || 'Paladino do PIX';
+                document.getElementById('perfil-reino').value = perfilAtual.reino || '';
+                document.getElementById('perfil-bio').value = perfilAtual.bio || '';
+
+                document.querySelectorAll('.avatar-preset-btn').forEach(btn => {
+                    btn.classList.toggle('ativo', btn.dataset.svg === perfilAtual.avatar);
+                });
+            }
+
+            // Renderiza presets
+            const presetsContainer = document.getElementById('lista-presets');
+            AVATARES_RPG.forEach(av => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'avatar-preset-btn';
+                btn.dataset.svg = av.svg;
+                btn.title = av.nome;
+                btn.innerHTML = `<img src="${av.svg}" alt="${av.nome}">`;
+                btn.addEventListener('click', () => {
+                    perfilAtual.avatar = av.svg;
+                    salvarPerfil(perfilAtual);
+                    atualizarTela();
+                });
+                presetsContainer.appendChild(btn);
+            });
+
+            // Upload de imagem redimensionada em canvas
+            document.getElementById('upload-avatar').addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = function (ev) {
+                    const img = new Image();
+                    img.onload = function () {
+                        const canvas = document.createElement('canvas');
+                        const size = 220;
+                        canvas.width = size;
+                        canvas.height = size;
+                        const ctx = canvas.getContext('2d');
+                        const minSide = Math.min(img.width, img.height);
+                        const sx = (img.width - minSide) / 2;
+                        const sy = (img.height - minSide) / 2;
+                        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+                        perfilAtual.avatar = canvas.toDataURL('image/jpeg', 0.85);
+                        salvarPerfil(perfilAtual);
+                        atualizarTela();
+                    };
+                    img.src = ev.target.result;
+                };
+                reader.readAsDataURL(file);
+            });
+
+            document.getElementById('form-perfil').addEventListener('submit', (e) => {
+                e.preventDefault();
+                perfilAtual.nome = document.getElementById('perfil-nome').value.trim() || 'Andarilho Sem Nome';
+                perfilAtual.classe = document.getElementById('perfil-classe').value;
+                perfilAtual.reino = document.getElementById('perfil-reino').value.trim();
+                perfilAtual.bio = document.getElementById('perfil-bio').value.trim();
+                salvarPerfil(perfilAtual);
+                atualizarTela();
+                document.getElementById('perfil-feedback').textContent = 'Ficha selada com sucesso nos registros do calabouço.';
+            });
+
+            // Estatísticas da mochila e histórico de pedidos
+            const carrinho = JSON.parse(localStorage.getItem('carrinho') || localStorage.getItem('cart') || '[]');
+            const historico = JSON.parse(localStorage.getItem('calabouco_historico') || '[]');
+            const totalOuro = historico.reduce((acc, p) => acc + Number(p.total || 0), 0);
+
+            document.getElementById('stat-mochila').textContent = carrinho.length;
+            document.getElementById('stat-pedidos').textContent = historico.length;
+            document.getElementById('stat-ouro').textContent = totalOuro.toLocaleString('pt-BR', {
+                style: 'currency',
+                currency: 'BRL'
+            });
+
+            const histBox = document.getElementById('historico-pedidos-box');
+            if (historico.length === 0) {
+                histBox.innerHTML = `<p style="color:var(--text-muted); font-size:13.5px; text-align:center;">Nenhum pedido selado ainda nesta sessão do navegador.</p>`;
+            } else {
+                histBox.innerHTML = `<ul class="roteiro-lista">${historico.map(p => `
+                    <li>
+                        <strong>Expedição em ${p.data}</strong> &mdash; ${p.itens} relíquia(s)
+                        <div style="color:var(--torch-amber); font-family:'Cinzel',serif; font-weight:700; margin-top:4px;">
+                            Total: ${Number(p.total || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                        </div>
+                    </li>
+                `).join('')}</ul>`;
+            }
+
+            atualizarTela();
+        })();
+    </script>
+</body>
+</html>
