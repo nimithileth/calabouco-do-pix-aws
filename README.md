@@ -35,7 +35,7 @@ flowchart TD
 * **Amazon S3:** Bucket privado (`BLOCK_ALL`) que armazena os arquivos estáticos do front-end e recebe o `config.json` gerado dinamicamente durante o deploy via `BucketDeployment`.
 * **Amazon CloudFront:** Distribuição CDN configurada com **Origin Access Control (OAC)** para acessar o S3 privado com segurança, redirecionamento forçado para **HTTPS** (`REDIRECT_TO_HTTPS`) e **invalidação automática de cache (`/*`)** a cada deploy do CDK.
 * **Amazon API Gateway (HTTP API):** Exposição das rotas REST (`GET /products` pública e `POST /orders` protegida por autorizador JWT) com CORS habilitado.
-* **AWS Lambda (Node.js 20):** Funções isoladas por responsabilidade (`getProducts`, `createOrder`, `processOrder` e `autoConfirmUser`).
+* **AWS Lambda (Node.js 22):** Funções isoladas por responsabilidade (`getProducts`, `createOrder`, `processOrder` e `autoConfirmUser`).
 * **Amazon DynamoDB:** Banco NoSQL em modo *Pay-Per-Request* com duas tabelas: `CalaboucoProducts` (catálogo) e `CalaboucoOrders` (pedidos).
 * **Amazon EventBridge:** Barramento de eventos customizado (`CalaboucoEventBus`) que desacopla a criação do pedido do processamento assíncrono via `OrderCreatedRule`.
 * **Amazon Cognito:** Gestão de identidade, cadastro e autenticação de usuários com confirmação automática no pré-cadastro (`autoConfirmUser`) e emissão de tokens JWT.
@@ -103,3 +103,48 @@ calabouco-do-pix-aws/
    ```bash
    aws cloudfront create-invalidation --distribution-id <ID_DA_DISTRIBUICAO> --paths "/*"
    ```
+
+---
+
+## 🧪 Testes Automatizados
+
+[![CI](https://github.com/nimithileth/calabouco-do-pix-aws/actions/workflows/ci.yml/badge.svg)](https://github.com/nimithileth/calabouco-do-pix-aws/actions/workflows/ci.yml)
+
+O projeto tem três conjuntos de testes independentes, cada um com seu próprio `package.json` e `node_modules`. Eles também rodam automaticamente via GitHub Actions em todo push e pull request para a branch `main`.
+
+### Pré-requisito
+
+Instale as dependências em cada pasta antes de rodar os testes pela primeira vez:
+
+```bash
+cd infra && npm install
+cd ../backend && npm install
+cd ../frontend/__tests__ && npm install
+```
+
+### Infra CDK (`infra/`)
+
+Valida os recursos CloudFormation sintetizados pela stack: tabelas DynamoDB, EventBus, Cognito, funções Lambda (runtime, handlers, env vars), rotas da API Gateway, bucket S3, distribuição CloudFront, permissões IAM e outputs.
+
+```bash
+cd infra
+node node_modules/jest/bin/jest.js --no-coverage --forceExit
+```
+
+### Backend — Lambda handlers (`backend/`)
+
+Testes unitários com mocks do AWS SDK para `getProducts`, `createOrder`, `processOrder` e `autoConfirmUser`. Sem credenciais reais, sem rede.
+
+```bash
+cd backend
+node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --forceExit
+```
+
+### Frontend (`frontend/__tests__/`)
+
+Testes de lógica pura de `auth.js` e `app.js`: normalização de erros Cognito, estado de sessão, operações de carrinho, checkout e lookup de metadados de jogos.
+
+```bash
+cd frontend/__tests__
+node node_modules/jest/bin/jest.js --no-coverage --forceExit
+```

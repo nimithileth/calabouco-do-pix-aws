@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Tests (Infra CDK + Backend + Frontend)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            infra/package-lock.json
+            backend/package-lock.json
+            frontend/__tests__/package-lock.json
+
+      - name: Install — infra
+        run: npm ci
+        working-directory: infra
+
+      - name: Install — backend
+        run: npm ci
+        working-directory: backend
+
+      - name: Install — frontend tests
+        run: npm ci
+        working-directory: frontend/__tests__
+
+      - name: Test — Infra CDK
+        run: node node_modules/jest/bin/jest.js --no-coverage --forceExit --ci
+        working-directory: infra
+
+      - name: Test — Backend Lambda handlers
+        run: node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --forceExit --ci
+        working-directory: backend
+
+      - name: Test — Frontend logic
+        run: node node_modules/jest/bin/jest.js --no-coverage --forceExit --ci
+        working-directory: frontend/__tests__

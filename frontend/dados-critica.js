@@ -213,6 +213,7 @@ const METADADOS_JOGOS = {
 function buscarMetadadosJogo(nomeJogo) {
   const normalizado = nomeJogo
     .toLowerCase()
+    .replace(/'/g, "")
     .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/(^-|-$)/g, "");

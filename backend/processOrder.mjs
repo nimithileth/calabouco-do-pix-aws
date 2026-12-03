@@ -15,7 +15,11 @@ export const handler = async (event) => {
         chaveAtivacao: `PIX-${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
     }));
 
-    // Atualiza o pedido no DynamoDB de PENDING para CONFIRMED
+    // Atualiza o pedido no DynamoDB de PENDING para CONFIRMED.
+    // Sem try/catch intencional: se o DynamoDB falhar, a exceção sobe para o
+    // EventBridge, que aplica a retry policy configurada na regra (até 185 tentativas
+    // ao longo de 24h por padrão). Engolir silenciosamente o erro aqui deixaria
+    // o pedido preso em PENDING sem nenhuma nova tentativa.
     await docClient.send(new UpdateCommand({
         TableName: process.env.ORDERS_TABLE,
         Key: { orderId: pedido.orderId },

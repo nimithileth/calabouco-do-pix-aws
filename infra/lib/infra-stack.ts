@@ -40,7 +40,7 @@ export class InfraStack extends cdk.Stack {
 
     // 3. Cognito + AutoConfirm Trigger
     const autoConfirmUserFn = new lambda.Function(this, 'AutoConfirmUserFn', {
-      runtime: lambda.Runtime.NODEJS_20_X,
+      runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'autoConfirmUser.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
     });
@@ -71,7 +71,7 @@ export class InfraStack extends cdk.Stack {
 
     // 4. Lambdas de Produtos e Pedidos
     const getProductsFn = new lambda.Function(this, 'GetProductsFn', {
-      runtime: lambda.Runtime.NODEJS_20_X,
+      runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'getProducts.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
       environment: {
@@ -81,7 +81,7 @@ export class InfraStack extends cdk.Stack {
     productsTable.grantReadData(getProductsFn);
 
     const createOrderFn = new lambda.Function(this, 'CreateOrderFn', {
-      runtime: lambda.Runtime.NODEJS_20_X,
+      runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'createOrder.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
       environment: {
@@ -93,7 +93,7 @@ export class InfraStack extends cdk.Stack {
     eventBus.grantPutEventsTo(createOrderFn);
 
     const processOrderFn = new lambda.Function(this, 'ProcessOrderFn', {
-      runtime: lambda.Runtime.NODEJS_20_X,
+      runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'processOrder.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
       environment: {
