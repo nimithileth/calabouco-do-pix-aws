@@ -53,12 +53,22 @@ flowchart TD
 
 ```text
 calabouco-do-pix-aws/
-├── backend/                # Funções AWS Lambda (.mjs)
+├── .github/
+│   └── workflows/
+│       └── ci.yml              # Pipeline de CI (GitHub Actions)
+├── backend/                    # Funções AWS Lambda (.mjs)
 │   ├── autoConfirmUser.mjs
 │   ├── createOrder.mjs
 │   ├── getProducts.mjs
-│   └── processOrder.mjs
-├── frontend/               # Interface Web estática
+│   ├── processOrder.mjs
+│   ├── package.json
+│   ├── package-lock.json
+│   └── __tests__/              # Testes unitários do backend
+│       ├── autoConfirmUser.test.mjs
+│       ├── createOrder.test.mjs
+│       ├── getProducts.test.mjs
+│       └── processOrder.test.mjs
+├── frontend/                   # Interface Web estática
 │   ├── app.js
 │   ├── auth.js
 │   ├── carrinho.html
@@ -70,13 +80,29 @@ calabouco-do-pix-aws/
 │   ├── login.html
 │   ├── perfil.html
 │   ├── produto.html
-│   └── style.css
-├── infra/                  # Infraestrutura como Código (AWS CDK)
-│   ├── bin/infra.ts
-│   └── lib/infra-stack.ts
-├── scripts/                # Carga inicial de dados no DynamoDB
+│   ├── style.css
+│   └── __tests__/              # Testes de lógica do frontend
+│       ├── app.test.js
+│       ├── auth.test.js
+│       ├── package.json
+│       └── package-lock.json
+├── infra/                      # Infraestrutura como Código (AWS CDK)
+│   ├── bin/
+│   │   └── infra.ts
+│   ├── lib/
+│   │   └── infra-stack.ts
+│   ├── test/
+│   │   └── infra.test.ts       # Testes de infraestrutura CDK
+│   ├── cdk.json
+│   ├── jest.config.js
+│   ├── package.json
+│   ├── package-lock.json
+│   ├── tsconfig.json
+│   └── README.md
+├── scripts/                    # Carga inicial de dados no DynamoDB
 │   ├── products.json
 │   └── seed.mjs
+├── .gitignore
 └── README.md
 ```
 
