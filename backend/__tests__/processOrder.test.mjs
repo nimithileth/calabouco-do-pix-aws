@@ -1,13 +1,12 @@
 /**
- * Testes unitários — processOrder.mjs
+ * Testes unitários — processOrder.mjs (RF-01 + idempotência)
  *
  * Cobre:
- *  - Caminho feliz: atualiza o pedido para CONFIRMED, gera chaves de ativação
- *  - Chaves geradas têm o formato PIX-XXXXXX-XXXXXX (hex maiúsculo)
- *  - Uma chave por item comprado
- *  - UpdateCommand usa a tabela ORDERS_TABLE do env e a chave orderId correta
- *  - Falha do DynamoDB: deixa a exceção propagar (sem try/catch — EventBridge retry policy)
- *  - Pedido com itens vazio gera array de chaves vazio
+ *  - Formato SQS: event.Records[0].body com envelope EventBridge
+ *  - Caminho feliz: UpdateCommand com status CONFIRMED, chaves PIX-XXXXXX-XXXXXX
+ *  - Idempotência: ConditionalCheckFailedException → handler retorna sem relançar
+ *  - Falha real de DynamoDB → propaga (para SQS retry → DLQ)
+ *  - UpdateCommand usa ConditionExpression e ExpressionAttributeNames corretos
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
@@ -19,112 +18,113 @@ jest.unstable_mockModule('@aws-sdk/client-dynamodb', () => ({
 }));
 
 jest.unstable_mockModule('@aws-sdk/lib-dynamodb', () => ({
-  DynamoDBDocumentClient: {
-    from: jest.fn(() => ({ send: mockSend })),
-  },
-  UpdateCommand: jest.fn((params) => ({ _params: params })),
+  DynamoDBDocumentClient: { from: jest.fn(() => ({ send: mockSend })) },
+  UpdateCommand: jest.fn((p) => ({ _params: p })),
 }));
 
 const { handler } = await import('../processOrder.mjs');
 const { UpdateCommand } = await import('@aws-sdk/lib-dynamodb');
 
-const makePedidoEvent = (overrides = {}) => ({
-  detail: {
-    orderId: 'order-uuid-123',
-    userEmail: 'aventureiro@calabouco.com',
-    itens: [
-      { nome: 'Baldur\'s Gate 3' },
-      { nome: 'Elden Ring' },
-    ],
-    ...overrides,
-  },
+// Monta evento SQS com envelope EventBridge
+const makeSqsEvent = (overrides = {}) => ({
+  Records: [
+    {
+      body: JSON.stringify({
+        version: '0',
+        source: 'calabouco.orders',
+        'detail-type': 'OrderCreated',
+        detail: {
+          orderId: 'order-uuid-123',
+          userEmail: 'aventureiro@calabouco.com',
+          itens: [
+            { nome: "Baldur's Gate 3" },
+            { nome: 'Elden Ring' },
+          ],
+          ...overrides,
+        },
+      }),
+    },
+  ],
 });
 
-describe('processOrder handler', () => {
+describe('processOrder handler (SQS + idempotência)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     process.env.ORDERS_TABLE = 'CalaboucoOrders';
     mockSend.mockResolvedValue({});
   });
 
-  it('chama UpdateCommand com status CONFIRMED', async () => {
-    await handler(makePedidoEvent());
-    const updateParams = UpdateCommand.mock.calls[0][0];
-    expect(updateParams.ExpressionAttributeValues[':status']).toBe('CONFIRMED');
+  it('parseia evento SQS com envelope EventBridge corretamente', async () => {
+    await handler(makeSqsEvent());
+    expect(UpdateCommand).toHaveBeenCalledTimes(1);
+    const params = UpdateCommand.mock.calls[0][0];
+    expect(params.Key.orderId).toBe('order-uuid-123');
   });
 
-  it('usa a tabela correta do env ORDERS_TABLE', async () => {
-    await handler(makePedidoEvent());
-    const updateParams = UpdateCommand.mock.calls[0][0];
-    expect(updateParams.TableName).toBe('CalaboucoOrders');
+  it('atualiza o pedido para CONFIRMED', async () => {
+    await handler(makeSqsEvent());
+    const params = UpdateCommand.mock.calls[0][0];
+    expect(params.ExpressionAttributeValues[':status']).toBe('CONFIRMED');
   });
 
-  it('usa o orderId correto como chave do update', async () => {
-    await handler(makePedidoEvent());
-    const updateParams = UpdateCommand.mock.calls[0][0];
-    expect(updateParams.Key.orderId).toBe('order-uuid-123');
+  it('usa ConditionExpression de idempotência', async () => {
+    await handler(makeSqsEvent());
+    const params = UpdateCommand.mock.calls[0][0];
+    expect(params.ConditionExpression).toBe(
+      'attribute_not_exists(#st) OR #st = :pending'
+    );
+    expect(params.ExpressionAttributeValues[':pending']).toBe('PENDING');
   });
 
-  it('gera uma chave de ativação por item comprado', async () => {
-    await handler(makePedidoEvent());
-    const updateParams = UpdateCommand.mock.calls[0][0];
-    const chaves = updateParams.ExpressionAttributeValues[':chaves'];
+  it('usa ExpressionAttributeNames para evitar conflito com palavra reservada', async () => {
+    await handler(makeSqsEvent());
+    const params = UpdateCommand.mock.calls[0][0];
+    expect(params.ExpressionAttributeNames['#st']).toBe('status');
+  });
+
+  it('gera chaves PIX-XXXXXX-XXXXXX para cada item', async () => {
+    await handler(makeSqsEvent());
+    const params = UpdateCommand.mock.calls[0][0];
+    const chaves = params.ExpressionAttributeValues[':chaves'];
     expect(chaves).toHaveLength(2);
-  });
-
-  it('as chaves têm o formato PIX-XXXXXX-XXXXXX (hex maiúsculo, 3 bytes cada)', async () => {
-    await handler(makePedidoEvent());
-    const updateParams = UpdateCommand.mock.calls[0][0];
-    const chaves = updateParams.ExpressionAttributeValues[':chaves'];
-    const regex = /^PIX-[0-9A-F]{6}-[0-9A-F]{6}$/;
     chaves.forEach((c) => {
-      expect(c.chaveAtivacao).toMatch(regex);
+      expect(c.chaveAtivacao).toMatch(/^PIX-[0-9A-F]{6}-[0-9A-F]{6}$/);
     });
   });
 
-  it('o nome do item corresponde à chave gerada', async () => {
-    await handler(makePedidoEvent());
-    const updateParams = UpdateCommand.mock.calls[0][0];
-    const chaves = updateParams.ExpressionAttributeValues[':chaves'];
-    expect(chaves[0].item).toBe('Baldur\'s Gate 3');
-    expect(chaves[1].item).toBe('Elden Ring');
+  it('idempotência: ConditionalCheckFailedException → não relança', async () => {
+    const err = new Error('Condition failed');
+    err.name = 'ConditionalCheckFailedException';
+    mockSend.mockRejectedValueOnce(err);
+    // Não deve lançar
+    await expect(handler(makeSqsEvent())).resolves.toBeUndefined();
   });
 
-  it('define processedAt no update', async () => {
-    await handler(makePedidoEvent());
-    const updateParams = UpdateCommand.mock.calls[0][0];
-    expect(updateParams.ExpressionAttributeValues[':processedAt']).toBeDefined();
-    // Deve ser uma data ISO válida
-    expect(() => new Date(updateParams.ExpressionAttributeValues[':processedAt'])).not.toThrow();
-  });
-
-  it('usa ExpressionAttributeNames para evitar conflito com palavra reservada "status"', async () => {
-    await handler(makePedidoEvent());
-    const updateParams = UpdateCommand.mock.calls[0][0];
-    expect(updateParams.ExpressionAttributeNames['#st']).toBe('status');
-  });
-
-  it('pedido com itens vazio gera array de chaves vazio', async () => {
-    await handler(makePedidoEvent({ itens: [] }));
-    const updateParams = UpdateCommand.mock.calls[0][0];
-    expect(updateParams.ExpressionAttributeValues[':chaves']).toEqual([]);
-  });
-
-  it('propaga exceção do DynamoDB sem engolir (sem try/catch no handler)', async () => {
+  it('falha real do DynamoDB → propaga para o SQS fazer retry', async () => {
     mockSend.mockRejectedValueOnce(new Error('DynamoDB timeout'));
-    await expect(handler(makePedidoEvent())).rejects.toThrow('DynamoDB timeout');
+    await expect(handler(makeSqsEvent())).rejects.toThrow('DynamoDB timeout');
   });
 
-  it('gera chaves diferentes em invocações distintas (não são constantes)', async () => {
-    await handler(makePedidoEvent());
-    const chaves1 = UpdateCommand.mock.calls[0][0].ExpressionAttributeValues[':chaves'];
+  it('pedido com itens vazios gera array de chaves vazio', async () => {
+    await handler(makeSqsEvent({ itens: [] }));
+    const params = UpdateCommand.mock.calls[0][0];
+    expect(params.ExpressionAttributeValues[':chaves']).toEqual([]);
+  });
 
+  it('define processedAt como data ISO válida', async () => {
+    await handler(makeSqsEvent());
+    const params = UpdateCommand.mock.calls[0][0];
+    const ts = params.ExpressionAttributeValues[':processedAt'];
+    expect(() => new Date(ts).toISOString()).not.toThrow();
+  });
+
+  it('chaves geradas são diferentes entre invocações', async () => {
+    await handler(makeSqsEvent());
+    const c1 = UpdateCommand.mock.calls[0][0].ExpressionAttributeValues[':chaves'][0].chaveAtivacao;
     jest.clearAllMocks();
     mockSend.mockResolvedValue({});
-    await handler(makePedidoEvent());
-    const chaves2 = UpdateCommand.mock.calls[0][0].ExpressionAttributeValues[':chaves'];
-
-    // Com aleatoriedade criptográfica, a probabilidade de colisão é negligenciável
-    expect(chaves1[0].chaveAtivacao).not.toBe(chaves2[0].chaveAtivacao);
+    await handler(makeSqsEvent());
+    const c2 = UpdateCommand.mock.calls[0][0].ExpressionAttributeValues[':chaves'][0].chaveAtivacao;
+    expect(c1).not.toBe(c2);
   });
 });

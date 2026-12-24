@@ -5,32 +5,48 @@ import crypto from "node:crypto";
 const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 
 export const handler = async (event) => {
-    // O EventBridge entrega os dados do pedido dentro de event.detail
-    const pedido = event.detail;
+    // RF-01: handler agora consome eventos do SQS.
+    // O EventBridge serializa o envelope completo no body do record SQS.
+    const record = event.Records[0];
+    const envelope = JSON.parse(record.body);
+    const pedido = envelope.detail;
+
     console.log(`Processando pedido ${pedido.orderId} de ${pedido.userEmail}...`);
 
-    // Gera chaves fictícias de ativação para cada jogo comprado
     const chavesGeradas = (pedido.itens || []).map((item) => ({
         item: item.nome,
         chaveAtivacao: `PIX-${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
     }));
 
-    // Atualiza o pedido no DynamoDB de PENDING para CONFIRMED.
-    // Sem try/catch intencional: se o DynamoDB falhar, a exceção sobe para o
-    // EventBridge, que aplica a retry policy configurada na regra (até 185 tentativas
-    // ao longo de 24h por padrão). Engolir silenciosamente o erro aqui deixaria
-    // o pedido preso em PENDING sem nenhuma nova tentativa.
-    await docClient.send(new UpdateCommand({
-        TableName: process.env.ORDERS_TABLE,
-        Key: { orderId: pedido.orderId },
-        UpdateExpression: "SET #st = :status, chaves = :chaves, processedAt = :processedAt",
-        ExpressionAttributeNames: { "#st": "status" }, // "status" é palavra reservada no DynamoDB
-        ExpressionAttributeValues: {
-            ":status": "CONFIRMED",
-            ":chaves": chavesGeradas,
-            ":processedAt": new Date().toISOString(),
-        },
-    }));
+    try {
+        // Escrita atômica com ConditionExpression para garantir idempotência.
+        // Se o pedido já foi confirmado (status = CONFIRMED), a condição falha
+        // e o ConditionalCheckFailedException é capturado abaixo sem relançar.
+        // Sem try/catch para falhas reais de DynamoDB: a exceção sobe para o SQS,
+        // que aplica retry e, após maxReceiveCount=3, move para a DLQ.
+        await docClient.send(new UpdateCommand({
+            TableName: process.env.ORDERS_TABLE,
+            Key: { orderId: pedido.orderId },
+            UpdateExpression: "SET #st = :status, chaves = :chaves, processedAt = :processedAt",
+            ConditionExpression: "attribute_not_exists(#st) OR #st = :pending",
+            ExpressionAttributeNames: { "#st": "status" },
+            ExpressionAttributeValues: {
+                ":status": "CONFIRMED",
+                ":chaves": chavesGeradas,
+                ":processedAt": new Date().toISOString(),
+                ":pending": "PENDING",
+            },
+        }));
 
-    console.log(`Pedido ${pedido.orderId} confirmado com sucesso!`);
+        console.log(`Pedido ${pedido.orderId} confirmado com sucesso!`);
+    } catch (err) {
+        if (err.name === "ConditionalCheckFailedException") {
+            // Pedido já confirmado — mensagem duplicada do SQS (at-least-once delivery).
+            // Tratar como idempotência: não relançar, não mover para DLQ.
+            console.log(`Pedido ${pedido.orderId} já estava CONFIRMED — mensagem duplicada ignorada.`);
+            return;
+        }
+        // Falha real (rede, throttle, etc.) — propaga para o SQS fazer retry → DLQ
+        throw err;
+    }
 };

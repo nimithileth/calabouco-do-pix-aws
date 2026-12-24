@@ -11,6 +11,7 @@
  *  - iniciarCheckout: bloqueia sem login; bloqueia com carrinho vazio
  *  - filtrarProdutos: filtra por nome (case-insensitive)
  *  - buscarMetadadosJogo: normaliza nome e faz lookup; fallback para jogo desconhecido
+ *  - RF-06 / GEO: robots.txt, sitemap.xml, llms.txt e JSON-LD existem no frontend
  */
 
 'use strict';
@@ -262,5 +263,70 @@ describe('buscarMetadadosJogo', () => {
     // 'baldur-s-gate-3' não estaria no dicionário e cairia no fallback (nota 85).
     expect(meta.nota).not.toBe(85);
     expect(meta.nota).toBe(96);
+  });
+});
+
+// ─── Testes GEO / Arquivos estáticos (RF-06) ─────────────────────────────────
+
+const { existsSync, readFileSync } = require('fs');
+const { join } = require('path');
+
+const FRONTEND_DIR = join(__dirname, '..');
+
+describe('GEO — arquivos estáticos obrigatórios (RF-07, RF-08, RF-09, RF-10)', () => {
+  it('robots.txt existe no frontend/', () => {
+    expect(existsSync(join(FRONTEND_DIR, 'robots.txt'))).toBe(true);
+  });
+
+  it('robots.txt bloqueia /checkout.html', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'robots.txt'), 'utf-8');
+    expect(content).toContain('Disallow: /checkout.html');
+  });
+
+  it('robots.txt referencia o sitemap com URL do CloudFront', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'robots.txt'), 'utf-8');
+    expect(content).toContain('Sitemap: https://d3eiz2ykv9d06r.cloudfront.net/sitemap.xml');
+  });
+
+  it('sitemap.xml existe no frontend/', () => {
+    expect(existsSync(join(FRONTEND_DIR, 'sitemap.xml'))).toBe(true);
+  });
+
+  it('sitemap.xml contém a URL da home no CloudFront', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'sitemap.xml'), 'utf-8');
+    expect(content).toContain('d3eiz2ykv9d06r.cloudfront.net');
+  });
+
+  it('llms.txt existe no frontend/', () => {
+    expect(existsSync(join(FRONTEND_DIR, 'llms.txt'))).toBe(true);
+  });
+
+  it('llms.txt menciona Calabouço', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'llms.txt'), 'utf-8');
+    expect(content).toContain('Calabouço');
+  });
+
+  it('ucp-manifest.json existe no frontend/', () => {
+    expect(existsSync(join(FRONTEND_DIR, 'ucp-manifest.json'))).toBe(true);
+  });
+
+  it('ucp-manifest.json é JSON válido com campo schema', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'ucp-manifest.json'), 'utf-8');
+    const manifest = JSON.parse(content);
+    expect(manifest.schema).toBe('ucp/1.0');
+  });
+
+  it('index.html contém og:title (RF-09)', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).toContain('og:title');
+  });
+
+  it('index.html tem placeholder ou tag JSON-LD (RF-08)', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    // Após o build, o placeholder foi substituído pela tag real;
+    // antes do build, o placeholder ainda está presente.
+    const temJsonLd = content.includes('<script type="application/ld+json">') ||
+                      content.includes('JSONLD_CATALOG_PLACEHOLDER');
+    expect(temJsonLd).toBe(true);
   });
 });

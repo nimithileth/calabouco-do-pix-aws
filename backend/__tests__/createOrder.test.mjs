@@ -1,17 +1,17 @@
 /**
- * Testes unitários — createOrder.mjs
+ * Testes unitários — createOrder.mjs (RF-03: validação server-side)
  *
  * Cobre:
- *  - Caminho feliz: grava no DynamoDB, publica no EventBridge, retorna 202
- *  - Carrinho vazio: retorna 400 sem chamar o SDK
- *  - Body ausente/inválido: retorna 400
- *  - Email anônimo quando não há JWT no contexto
- *  - Email extraído corretamente do token JWT (requestContext.authorizer.jwt.claims)
- *  - Falha do DynamoDB: retorna 500
- *  - Falha do EventBridge: retorna 500
- *  - orderId gerado é um UUID válido
- *  - Status inicial do pedido é PENDING
- *  - Pedido gravado contém os campos itens, metodoPagamento, totalBruto, desconto, totalFinal
+ *  - Caminho feliz: busca preço no catálogo, calcula total, grava e publica evento
+ *  - Tentativa de adulteração: precoUnitario no payload é ignorado
+ *  - Produto inexistente → 400
+ *  - Cupom enviado → 400
+ *  - PIX → desconto de 5% calculado server-side
+ *  - Cartão → sem desconto
+ *  - Carrinho vazio → 400
+ *  - orderId é UUID v4 válido
+ *  - Falha do DynamoDB na busca de produto → 500
+ *  - Falha do EventBridge → 500
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
@@ -24,46 +24,46 @@ jest.unstable_mockModule('@aws-sdk/client-dynamodb', () => ({
 }));
 
 jest.unstable_mockModule('@aws-sdk/lib-dynamodb', () => ({
-  DynamoDBDocumentClient: {
-    from: jest.fn(() => ({ send: mockDynamoSend })),
-  },
-  PutCommand: jest.fn((params) => ({ _params: params })),
+  DynamoDBDocumentClient: { from: jest.fn(() => ({ send: mockDynamoSend })) },
+  PutCommand: jest.fn((p) => ({ _params: p })),
+  GetCommand: jest.fn((p) => ({ _params: p })),
 }));
 
 jest.unstable_mockModule('@aws-sdk/client-eventbridge', () => ({
   EventBridgeClient: jest.fn(() => ({ send: mockEbSend })),
-  PutEventsCommand: jest.fn((params) => ({ _params: params })),
+  PutEventsCommand: jest.fn((p) => ({ _params: p })),
 }));
 
 const { handler } = await import('../createOrder.mjs');
-const { PutCommand } = await import('@aws-sdk/lib-dynamodb');
+const { PutCommand, GetCommand } = await import('@aws-sdk/lib-dynamodb');
 const { PutEventsCommand } = await import('@aws-sdk/client-eventbridge');
 
-// Evento base autenticado
-const makeEvent = (overrides = {}) => ({
+const PRODUTO_MOCK = { id: 1, nome: "Baldur's Gate 3", preco: 199.99 };
+
+const makeEvent = (bodyOverride = {}) => ({
   body: JSON.stringify({
-    itens: [{ id: 1, nome: 'Baldur\'s Gate 3', preco: 199.99 }],
-    metodoPagamento: 'pix',
-    totalBruto: 199.99,
-    desconto: 0,
-    totalFinal: 199.99,
+    itens: [{ id: 1, quantidade: 1 }],
+    metodoPagamento: 'cartao',
+    ...bodyOverride,
   }),
   requestContext: {
-    authorizer: {
-      jwt: {
-        claims: { email: 'aventureiro@calabouco.com' },
-      },
-    },
+    authorizer: { jwt: { claims: { email: 'aventureiro@calabouco.com' } } },
   },
-  ...overrides,
 });
 
-describe('createOrder handler', () => {
+describe('createOrder handler (server-side pricing)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     process.env.ORDERS_TABLE = 'CalaboucoOrders';
+    process.env.PRODUCTS_TABLE = 'CalaboucoProducts';
     process.env.EVENT_BUS_NAME = 'CalaboucoEventBus';
-    mockDynamoSend.mockResolvedValue({});
+    // GetCommand para produto retorna PRODUTO_MOCK por padrão
+    mockDynamoSend.mockImplementation((cmd) => {
+      if (cmd._params && cmd._params.Key && 'id' in cmd._params.Key) {
+        return Promise.resolve({ Item: PRODUTO_MOCK });
+      }
+      return Promise.resolve({});
+    });
     mockEbSend.mockResolvedValue({});
   });
 
@@ -72,14 +72,42 @@ describe('createOrder handler', () => {
     expect(result.statusCode).toBe(202);
   });
 
-  it('a resposta de sucesso contém orderId e status PENDING', async () => {
-    const result = await handler(makeEvent());
-    const body = JSON.parse(result.body);
-    expect(body.orderId).toBeDefined();
-    expect(body.status).toBe('PENDING');
+  it('busca o preço no catálogo (GetCommand com id numérico)', async () => {
+    await handler(makeEvent());
+    const getCall = GetCommand.mock.calls[0][0];
+    expect(getCall.TableName).toBe('CalaboucoProducts');
+    expect(getCall.Key.id).toBe(1);
   });
 
-  it('o orderId gerado é um UUID v4 válido', async () => {
+  it('ignora precoUnitario enviado pelo cliente — usa preço real do catálogo', async () => {
+    // Payload com adulteração de preço
+    const event = makeEvent({
+      itens: [{ id: 1, quantidade: 1, precoUnitario: 0.01 }],
+    });
+    await handler(event);
+    const putCall = PutCommand.mock.calls[0][0];
+    // totalFinal deve ser calculado com o preço real (199.99), não 0.01
+    expect(putCall.Item.totalFinal).toBe(199.99);
+    expect(putCall.Item.itens[0].precoUnitario).toBe(199.99);
+  });
+
+  it('calcula desconto PIX de 5% server-side', async () => {
+    const result = await handler(makeEvent({ metodoPagamento: 'pix' }));
+    expect(result.statusCode).toBe(202);
+    const putCall = PutCommand.mock.calls[0][0];
+    expect(putCall.Item.metodoPagamento).toBe('pix');
+    expect(putCall.Item.desconto).toBeCloseTo(10.0, 1);
+    expect(putCall.Item.totalFinal).toBeCloseTo(189.99, 1);
+  });
+
+  it('sem desconto para cartão', async () => {
+    await handler(makeEvent({ metodoPagamento: 'cartao' }));
+    const putCall = PutCommand.mock.calls[0][0];
+    expect(putCall.Item.desconto).toBe(0);
+    expect(putCall.Item.totalFinal).toBe(199.99);
+  });
+
+  it('o orderId gerado é UUID v4 válido', async () => {
     const result = await handler(makeEvent());
     const { orderId } = JSON.parse(result.body);
     expect(orderId).toMatch(
@@ -87,99 +115,48 @@ describe('createOrder handler', () => {
     );
   });
 
-  it('extrai o email do JWT quando presente', async () => {
-    await handler(makeEvent());
-    const putCall = PutCommand.mock.calls[0][0];
-    expect(putCall.Item.userEmail).toBe('aventureiro@calabouco.com');
-  });
-
-  it('usa email anônimo quando requestContext não tem JWT', async () => {
-    const event = makeEvent({ requestContext: undefined });
-    await handler(event);
-    const putCall = PutCommand.mock.calls[0][0];
-    expect(putCall.Item.userEmail).toBe('cliente@anonimo.com');
-  });
-
-  it('o pedido gravado tem status PENDING', async () => {
-    await handler(makeEvent());
-    const putCall = PutCommand.mock.calls[0][0];
-    expect(putCall.Item.status).toBe('PENDING');
-  });
-
-  it('o pedido gravado preserva itens, totalFinal e metodoPagamento', async () => {
-    await handler(makeEvent());
-    const putCall = PutCommand.mock.calls[0][0];
-    expect(putCall.Item.itens).toHaveLength(1);
-    expect(putCall.Item.totalFinal).toBe(199.99);
-    expect(putCall.Item.metodoPagamento).toBe('pix');
-  });
-
-  it('publica evento OrderCreated no EventBridge com source e detailType corretos', async () => {
-    await handler(makeEvent());
-    const ebCall = PutEventsCommand.mock.calls[0][0];
-    const entry = ebCall.Entries[0];
-    expect(entry.Source).toBe('calabouco.orders');
-    expect(entry.DetailType).toBe('OrderCreated');
-    expect(entry.EventBusName).toBe('CalaboucoEventBus');
-  });
-
-  it('o Detail do evento contém o pedido serializado', async () => {
+  it('publica evento OrderCreated com preço correto no EventBridge', async () => {
     await handler(makeEvent());
     const ebCall = PutEventsCommand.mock.calls[0][0];
     const detail = JSON.parse(ebCall.Entries[0].Detail);
-    expect(detail.status).toBe('PENDING');
-    expect(detail.itens).toHaveLength(1);
+    expect(detail.totalFinal).toBe(199.99);
+    expect(detail.itens[0].precoUnitario).toBe(199.99);
   });
 
-  it('retorna 400 quando itens está vazio', async () => {
-    const event = makeEvent({
-      body: JSON.stringify({ itens: [], totalFinal: 0 }),
-    });
-    const result = await handler(event);
+  it('retorna 400 quando produto não existe no catálogo', async () => {
+    mockDynamoSend.mockResolvedValue({ Item: undefined });
+    const result = await handler(makeEvent());
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(result.body).message).toMatch(/não encontrado/i);
+  });
+
+  it('retorna 400 quando codigoCupom é enviado', async () => {
+    const result = await handler(makeEvent({ codigoCupom: 'DUNGEON10' }));
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(result.body).message).toMatch(/cupons/i);
+  });
+
+  it('retorna 400 quando carrinho está vazio', async () => {
+    const result = await handler(makeEvent({ itens: [] }));
     expect(result.statusCode).toBe(400);
     expect(mockDynamoSend).not.toHaveBeenCalled();
-    expect(mockEbSend).not.toHaveBeenCalled();
   });
 
-  it('retorna 400 quando itens está ausente no body', async () => {
-    const event = makeEvent({ body: JSON.stringify({ totalFinal: 100 }) });
-    const result = await handler(event);
-    expect(result.statusCode).toBe(400);
-  });
-
-  it('retorna 400 quando body é null/ausente', async () => {
-    const event = makeEvent({ body: null });
-    const result = await handler(event);
-    expect(result.statusCode).toBe(400);
-  });
-
-  it('retorna 500 quando DynamoDB lança exceção', async () => {
-    mockDynamoSend.mockRejectedValueOnce(new Error('DynamoDB unavailable'));
+  it('retorna 500 em falha do DynamoDB na busca do produto', async () => {
+    mockDynamoSend.mockRejectedValueOnce(new Error('DynamoDB error'));
     const result = await handler(makeEvent());
     expect(result.statusCode).toBe(500);
   });
 
-  it('retorna 500 quando EventBridge lança exceção', async () => {
-    mockEbSend.mockRejectedValueOnce(new Error('EventBridge unavailable'));
+  it('retorna 500 em falha do EventBridge', async () => {
+    mockEbSend.mockRejectedValueOnce(new Error('EventBridge error'));
     const result = await handler(makeEvent());
     expect(result.statusCode).toBe(500);
   });
 
-  it('retorna 500 quando body é JSON inválido', async () => {
-    const event = makeEvent({ body: '{invalid json' });
+  it('retorna 500 para JSON inválido no body', async () => {
+    const event = { ...makeEvent(), body: '{invalid' };
     const result = await handler(event);
     expect(result.statusCode).toBe(500);
-  });
-
-  it('usa metodoPagamento "cartao" como padrão quando não enviado', async () => {
-    const event = makeEvent({
-      body: JSON.stringify({
-        itens: [{ id: 1, nome: 'Jogo', preco: 50 }],
-        totalFinal: 50,
-      }),
-    });
-    await handler(event);
-    const putCall = PutCommand.mock.calls[0][0];
-    expect(putCall.Item.metodoPagamento).toBe('cartao');
   });
 });

@@ -1,5 +1,5 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, PutCommand, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 import crypto from "node:crypto";
 
@@ -10,7 +10,11 @@ export const handler = async (event) => {
     try {
         const body = JSON.parse(event.body || "{}");
 
-        if (!body.itens || body.itens.length === 0) {
+        // RF-03: aceita apenas itens com id+quantidade, metodoPagamento e codigoCupom.
+        // Preço, desconto e total enviados pelo cliente são completamente ignorados.
+        const { itens, metodoPagamento = "cartao", codigoCupom } = body;
+
+        if (!itens || itens.length === 0) {
             return {
                 statusCode: 400,
                 headers: { "Content-Type": "application/json" },
@@ -18,7 +22,56 @@ export const handler = async (event) => {
             };
         }
 
-        // Extrai o e-mail do utilizador autenticado através do token JWT do Cognito
+        // Cupons reservados para implementação futura
+        if (codigoCupom) {
+            return {
+                statusCode: 400,
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ message: "Cupons ainda não disponíveis." }),
+            };
+        }
+
+        // Busca preços oficiais no catálogo — nunca confia no cliente
+        let totalBruto = 0;
+        const itensComPreco = [];
+
+        for (const item of itens) {
+            const { Item: produto } = await docClient.send(new GetCommand({
+                TableName: process.env.PRODUCTS_TABLE,
+                Key: { id: Number(item.id) },
+            }));
+
+            if (!produto) {
+                return {
+                    statusCode: 400,
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ message: `Produto ${item.id} não encontrado no catálogo.` }),
+                };
+            }
+
+            const quantidade = Number(item.quantidade) || 1;
+            const precoUnitario = produto.preco;
+            const subtotal = precoUnitario * quantidade;
+            totalBruto += subtotal;
+
+            itensComPreco.push({
+                id: produto.id,
+                nome: produto.nome,
+                quantidade,
+                precoUnitario,
+                tipo: item.tipo || "jogo",
+                planoLabel: item.planoLabel || null,
+            });
+        }
+
+        totalBruto = Number(totalBruto.toFixed(2));
+
+        // Desconto calculado server-side
+        const desconto = metodoPagamento === "pix"
+            ? Number((totalBruto * 0.05).toFixed(2))
+            : 0;
+        const totalFinal = Number((totalBruto - desconto).toFixed(2));
+
         const userEmail = event.requestContext?.authorizer?.jwt?.claims?.email || "cliente@anonimo.com";
         const orderId = crypto.randomUUID();
         const createdAt = new Date().toISOString();
@@ -26,22 +79,22 @@ export const handler = async (event) => {
         const pedido = {
             orderId,
             userEmail,
-            itens: body.itens,
-            metodoPagamento: body.metodoPagamento || "cartao",
-            totalBruto: body.totalBruto,
-            desconto: body.desconto || 0,
-            totalFinal: body.totalFinal,
+            itens: itensComPreco,
+            metodoPagamento,
+            totalBruto,
+            desconto,
+            totalFinal,
             status: "PENDING",
             createdAt,
         };
 
-        // 1. Grava o pedido no DynamoDB com estado PENDING (pendente)
+        // Grava no DynamoDB
         await docClient.send(new PutCommand({
             TableName: process.env.ORDERS_TABLE,
             Item: pedido,
         }));
 
-        // 2. Publica o evento OrderCreated no EventBridge (comunicação assíncrona)
+        // Publica evento OrderCreated no EventBridge
         await ebClient.send(new PutEventsCommand({
             Entries: [
                 {
@@ -53,7 +106,6 @@ export const handler = async (event) => {
             ],
         }));
 
-        // Devolve código HTTP 202 (pedido aceite para processamento em segundo plano)
         return {
             statusCode: 202,
             headers: { "Content-Type": "application/json" },

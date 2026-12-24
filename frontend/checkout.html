@@ -245,19 +245,16 @@
                         'Content-Type': 'application/json',
                         'Authorization': `Bearer ${user.token}`,
                     },
+                    // RF-03: envia apenas itens com id+quantidade e metodoPagamento.
+                    // Preço, desconto e total são calculados exclusivamente no servidor.
                     body: JSON.stringify({
                         itens: itensAgrupadosGlobais.map(i => ({
                             id: i.id,
-                            nome: i.nome,
                             quantidade: i.quantidade,
-                            precoUnitario: i.preco,
                             tipo: i.tipo || 'jogo',
                             planoLabel: i.planoLabel || null,
                         })),
                         metodoPagamento: metodoPix ? 'pix' : 'cartao',
-                        totalBruto: Number(totalBruto.toFixed(2)),
-                        desconto,
-                        totalFinal,
                     }),
                 });
 

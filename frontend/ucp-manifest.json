@@ -1,0 +1,27 @@
+{
+  "schema": "ucp/1.0",
+  "name": "Calabouço do Pix",
+  "description": "Loja de jogos RPG serverless na AWS",
+  "url": "https://d3eiz2ykv9d06r.cloudfront.net",
+  "api": {
+    "baseUrl": "https://bmue0jvxf4.execute-api.us-east-1.amazonaws.com",
+    "endpoints": {
+      "catalog": "GET /products",
+      "createOrder": "POST /orders (requer JWT Cognito)",
+      "listOrders": "GET /orders (requer JWT Cognito)",
+      "getOrder": "GET /orders/{orderId} (requer JWT Cognito)"
+    }
+  },
+  "auth": {
+    "type": "Cognito JWT",
+    "flow": "USER_PASSWORD_AUTH"
+  },
+  "catalog": {
+    "count": 20,
+    "currency": "BRL",
+    "jsonld": "https://d3eiz2ykv9d06r.cloudfront.net/index.html"
+  },
+  "contact": {
+    "note": "Projeto de bootcamp — sem suporte comercial real"
+  }
+}

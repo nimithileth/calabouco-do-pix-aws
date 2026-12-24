@@ -113,7 +113,7 @@
 
     <script src="dungeon-extras.js"></script>
     <script>
-        (function () {
+        (async function () {
             const AVATARES_RPG = [
                 {
                     id: 'cavaleiro',
@@ -248,30 +248,52 @@
                 document.getElementById('perfil-feedback').textContent = 'Ficha selada com sucesso nos registros do calabouço.';
             });
 
-            // Estatísticas da mochila e histórico de pedidos
-            const carrinho = JSON.parse(localStorage.getItem('carrinho') || localStorage.getItem('cart') || '[]');
-            const historico = JSON.parse(localStorage.getItem('calabouco_historico') || '[]');
-            const totalOuro = historico.reduce((acc, p) => acc + Number(p.total || 0), 0);
-
+            // RF-02: estatísticas a partir da API real (não do localStorage)
+            const carrinho = JSON.parse(localStorage.getItem('carrinhoCompras') || localStorage.getItem('carrinho') || localStorage.getItem('cart') || '[]');
             document.getElementById('stat-mochila').textContent = carrinho.length;
-            document.getElementById('stat-pedidos').textContent = historico.length;
-            document.getElementById('stat-ouro').textContent = totalOuro.toLocaleString('pt-BR', {
-                style: 'currency',
-                currency: 'BRL'
-            });
 
             const histBox = document.getElementById('historico-pedidos-box');
-            if (historico.length === 0) {
-                histBox.innerHTML = `<p style="color:var(--text-muted); font-size:13.5px; text-align:center;">Nenhum pedido selado ainda nesta sessão do navegador.</p>`;
+            const user = typeof obterUsuarioLogado === 'function' ? obterUsuarioLogado() : null;
+
+            if (!user) {
+                document.getElementById('stat-pedidos').textContent = '0';
+                document.getElementById('stat-ouro').textContent = 'R$ 0,00';
+                histBox.innerHTML = '<p style="color:var(--text-muted); font-size:13.5px; text-align:center;">Faça login para ver suas expedições.</p>';
             } else {
-                histBox.innerHTML = `<ul class="roteiro-lista">${historico.map(p => `
-                    <li>
-                        <strong>Expedição em ${p.data}</strong> &mdash; ${p.itens} relíquia(s)
-                        <div style="color:var(--torch-amber); font-family:'Cinzel',serif; font-weight:700; margin-top:4px;">
-                            Total: ${Number(p.total || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
-                        </div>
-                    </li>
-                `).join('')}</ul>`;
+                histBox.innerHTML = '<p style="color:var(--text-muted); font-size:13.5px; text-align:center;">Carregando expedições...</p>';
+                try {
+                    const cfg = await (typeof carregarConfig === 'function' ? carregarConfig() : Promise.resolve({ apiUrl: '' }));
+                    const resp = await fetch(`${cfg.apiUrl}/orders`, {
+                        headers: { 'Authorization': `Bearer ${user.token}` },
+                    });
+                    if (!resp.ok) throw new Error('Falha ao carregar pedidos');
+                    const pedidos = await resp.json();
+
+                    const totalOuro = pedidos.reduce((acc, p) => acc + Number(p.totalFinal || 0), 0);
+                    document.getElementById('stat-pedidos').textContent = pedidos.length;
+                    document.getElementById('stat-ouro').textContent = totalOuro.toLocaleString('pt-BR', {
+                        style: 'currency', currency: 'BRL',
+                    });
+
+                    if (pedidos.length === 0) {
+                        histBox.innerHTML = '<p style="color:var(--text-muted); font-size:13.5px; text-align:center;">Nenhuma expedição concluída ainda.</p>';
+                    } else {
+                        histBox.innerHTML = `<ul class="roteiro-lista">${pedidos.map(p => `
+                            <li>
+                                <strong>Expedição em ${new Date(p.createdAt).toLocaleDateString('pt-BR')}</strong>
+                                &mdash; ${(p.itens || []).length} relíquia(s)
+                                <span style="font-size:11px; color:var(--text-muted); margin-left:8px;">[${p.status}]</span>
+                                <div style="color:var(--torch-amber); font-family:'Cinzel',serif; font-weight:700; margin-top:4px;">
+                                    Total: ${Number(p.totalFinal || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                                </div>
+                            </li>
+                        `).join('')}</ul>`;
+                    }
+                } catch (e) {
+                    document.getElementById('stat-pedidos').textContent = '—';
+                    document.getElementById('stat-ouro').textContent = '—';
+                    histBox.innerHTML = '<p style="color:var(--text-muted); font-size:13.5px; text-align:center;">Não foi possível carregar o histórico. Tente novamente.</p>';
+                }
             }
 
             atualizarTela();

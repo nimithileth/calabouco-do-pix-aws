@@ -1,0 +1,34 @@
+# Calabouço do Pix
+
+Loja de jogos RPG 100% serverless na AWS, desenvolvida como projeto de bootcamp.
+
+## O que vendemos
+
+Jogos digitais e assinaturas das principais franquias de RPG:
+- Baldur's Gate (1, 2, 3), Divinity: Original Sin (1, 2)
+- Dark Souls (Remastered, II, III), Elden Ring
+- Dragon Age (Origins, II, Inquisition, The Veilguard)
+- Pathfinder: Wrath of the Righteous, Pillars of Eternity II, Tyranny, Avowed
+- The Elder Scrolls IV: Oblivion Remastered, Skyrim
+- World of Warcraft (assinatura mensal/trimestral/semestral)
+
+## Categorias principais
+
+RPG / Dungeons & Dragons, RPG / Turnos, RPG / Souls-like, RPG / Mundo Aberto,
+RPG / Fantasia, RPG / cRPG, MMORPG
+
+## Dados estruturados
+
+Dados JSON-LD Schema.org do catálogo disponíveis em:
+https://d3eiz2ykv9d06r.cloudfront.net/index.html (tag <script type="application/ld+json">)
+
+## API pública
+
+GET  /products  — catálogo completo (sem autenticação)
+
+## Regras públicas
+
+- Preços em BRL, sem taxa de câmbio
+- Pagamento: Cartão de Crédito (preço cheio) ou PIX (5% de desconto)
+- Chaves de ativação geradas automaticamente após confirmação do pedido
+- Conta gratuita via e-mail — confirmação automática

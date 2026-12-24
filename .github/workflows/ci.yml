@@ -37,6 +37,9 @@ jobs:
         run: npm ci
         working-directory: frontend/__tests__
 
+      - name: Generate JSON-LD catalog (RF-08)
+        run: node scripts/generate-jsonld.mjs
+
       - name: Test — Infra CDK
         run: node node_modules/jest/bin/jest.js --no-coverage --forceExit --ci
         working-directory: infra

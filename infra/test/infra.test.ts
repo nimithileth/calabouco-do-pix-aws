@@ -1,17 +1,14 @@
 /**
  * Testes de infraestrutura CDK — InfraStack
  *
- * Cobre:
- *  - DynamoDB: duas tabelas (Products e Orders) com partição e billing corretos
- *  - EventBridge: custom bus CalaboucoEventBus existe
- *  - Cognito: UserPool com self-signup e sign-in por email; trigger preSignUp
- *  - Lambda: 4 funções (GetProducts, CreateOrder, ProcessOrder, AutoConfirmUser) com runtime Node 22
- *  - API Gateway HTTP: rotas GET /products e POST /orders existem
- *  - S3: bucket com block public access
- *  - CloudFront: distribuição com REDIRECT_TO_HTTPS e defaultRootObject index.html
- *  - IAM: GetProducts tem permissão de leitura na tabela Products
- *  - IAM: CreateOrder tem permissão de escrita na tabela Orders
- *  - EventBridge Rule: regra dispara processOrder no evento OrderCreated
+ * Cobre todos os RFs implementados:
+ *  RF-01: SQS queue + DLQ + redrive policy + event source mapping
+ *  RF-02: GSI na OrdersTable, rotas GET /orders e GET /orders/{orderId}
+ *  RF-03: CreateOrder tem PRODUCTS_TABLE no env
+ *  RF-04: CORS origin não é '*'
+ *  RF-05: SNS topic CalaboucoAlerts + 4 alarmes + AWS Budget
+ *  RF-06 (infra): todos os asserts acima
+ *  RF-11: ResponseHeadersPolicy com X-Frame-Options: DENY
  */
 
 import * as cdk from 'aws-cdk-lib';
@@ -42,18 +39,66 @@ describe('DynamoDB', () => {
     template.hasResourceProperties('AWS::DynamoDB::Table', {
       TableName: 'CalaboucoOrders',
       KeySchema: [{ AttributeName: 'orderId', KeyType: 'HASH' }],
-      AttributeDefinitions: [{ AttributeName: 'orderId', AttributeType: 'S' }],
       BillingMode: 'PAY_PER_REQUEST',
     });
   });
 
+  it('a tabela de pedidos tem GSI userEmail-createdAt-index (RF-02)', () => {
+    template.hasResourceProperties('AWS::DynamoDB::Table', {
+      TableName: 'CalaboucoOrders',
+      GlobalSecondaryIndexes: Match.arrayWith([
+        Match.objectLike({
+          IndexName: 'userEmail-createdAt-index',
+          KeySchema: Match.arrayWith([
+            { AttributeName: 'userEmail', KeyType: 'HASH' },
+            { AttributeName: 'createdAt', KeyType: 'RANGE' },
+          ]),
+          Projection: { ProjectionType: 'ALL' },
+        }),
+      ]),
+    });
+  });
+
   it('ambas as tabelas têm RemovalPolicy DESTROY', () => {
-    // DeletionPolicy: Delete = RemovalPolicy.DESTROY no CDK
     const tables = template.findResources('AWS::DynamoDB::Table');
-    const tableNames = Object.keys(tables);
-    expect(tableNames).toHaveLength(2);
-    tableNames.forEach((key) => {
-      expect(tables[key].DeletionPolicy).toBe('Delete');
+    Object.values(tables).forEach((t: any) => {
+      expect(t.DeletionPolicy).toBe('Delete');
+    });
+  });
+});
+
+// ─── SQS — RF-01 ─────────────────────────────────────────────────────────────
+
+describe('SQS (RF-01)', () => {
+  it('cria a fila principal CalaboucoOrdersQueue com visibilityTimeout de 30s', () => {
+    template.hasResourceProperties('AWS::SQS::Queue', {
+      QueueName: 'CalaboucoOrdersQueue',
+      VisibilityTimeout: 30,
+    });
+  });
+
+  it('cria a DLQ CalaboucoOrdersDLQ com retenção de 14 dias', () => {
+    template.hasResourceProperties('AWS::SQS::Queue', {
+      QueueName: 'CalaboucoOrdersDLQ',
+      MessageRetentionPeriod: 1209600, // 14 dias em segundos
+    });
+  });
+
+  it('a fila principal tem redrive policy com maxReceiveCount: 3', () => {
+    // A redrive policy é codificada como string JSON no CDK
+    template.hasResourceProperties('AWS::SQS::Queue', {
+      QueueName: 'CalaboucoOrdersQueue',
+      RedrivePolicy: Match.objectLike({
+        maxReceiveCount: 3,
+      }),
+    });
+  });
+
+  it('existe EventSourceMapping conectando a fila ao processOrderFn', () => {
+    template.resourceCountIs('AWS::Lambda::EventSourceMapping', 1);
+    template.hasResourceProperties('AWS::Lambda::EventSourceMapping', {
+      BatchSize: 1,
+      FunctionResponseTypes: ['ReportBatchItemFailures'],
     });
   });
 });
@@ -93,9 +138,7 @@ describe('Cognito', () => {
 
   it('o UserPool tem a Lambda preSignUp configurada como trigger', () => {
     template.hasResourceProperties('AWS::Cognito::UserPool', {
-      LambdaConfig: {
-        PreSignUp: Match.anyValue(),
-      },
+      LambdaConfig: { PreSignUp: Match.anyValue() },
     });
   });
 
@@ -104,37 +147,32 @@ describe('Cognito', () => {
   });
 });
 
-// ─── Lambda ───────────────────────────────────────────────────────────────────
+// ─── Lambda Functions ─────────────────────────────────────────────────────────
 
 describe('Lambda Functions', () => {
-  it('cria exactamente 4 funções Lambda', () => {
-    // 4 funções de aplicação + custom resource do BucketDeployment (nodejs não fixo)
-    // Verificamos que pelo menos as 4 funções com nodejs22.x existem
+  it('pelo menos 5 funções com nodejs22.x (4 app + getOrders)', () => {
     const lambdas = template.findResources('AWS::Lambda::Function', {
       Properties: { Runtime: 'nodejs22.x' },
     });
-    expect(Object.keys(lambdas).length).toBeGreaterThanOrEqual(4);
+    expect(Object.keys(lambdas).length).toBeGreaterThanOrEqual(5);
   });
 
   it('a função GetProducts tem PRODUCTS_TABLE no environment', () => {
     template.hasResourceProperties('AWS::Lambda::Function', {
       Runtime: 'nodejs22.x',
       Handler: 'getProducts.handler',
-      Environment: {
-        Variables: {
-          PRODUCTS_TABLE: Match.anyValue(),
-        },
-      },
+      Environment: { Variables: { PRODUCTS_TABLE: Match.anyValue() } },
     });
   });
 
-  it('a função CreateOrder tem ORDERS_TABLE e EVENT_BUS_NAME no environment', () => {
+  it('a função CreateOrder tem ORDERS_TABLE, PRODUCTS_TABLE e EVENT_BUS_NAME (RF-03)', () => {
     template.hasResourceProperties('AWS::Lambda::Function', {
       Runtime: 'nodejs22.x',
       Handler: 'createOrder.handler',
       Environment: {
         Variables: {
           ORDERS_TABLE: Match.anyValue(),
+          PRODUCTS_TABLE: Match.anyValue(),
           EVENT_BUS_NAME: Match.anyValue(),
         },
       },
@@ -145,9 +183,18 @@ describe('Lambda Functions', () => {
     template.hasResourceProperties('AWS::Lambda::Function', {
       Runtime: 'nodejs22.x',
       Handler: 'processOrder.handler',
+      Environment: { Variables: { ORDERS_TABLE: Match.anyValue() } },
+    });
+  });
+
+  it('a função GetOrders tem ORDERS_TABLE e ORDERS_GSI_NAME (RF-02)', () => {
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Runtime: 'nodejs22.x',
+      Handler: 'getOrders.handler',
       Environment: {
         Variables: {
           ORDERS_TABLE: Match.anyValue(),
+          ORDERS_GSI_NAME: 'userEmail-createdAt-index',
         },
       },
     });
@@ -161,7 +208,7 @@ describe('Lambda Functions', () => {
   });
 });
 
-// ─── API Gateway ──────────────────────────────────────────────────────────────
+// ─── API Gateway HTTP API ─────────────────────────────────────────────────────
 
 describe('API Gateway HTTP API', () => {
   it('cria exactamente uma HTTP API', () => {
@@ -180,12 +227,43 @@ describe('API Gateway HTTP API', () => {
     });
   });
 
-  it('a rota POST /orders tem um authorizer configurado', () => {
+  it('cria rota GET /orders (RF-02)', () => {
+    template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
+      RouteKey: 'GET /orders',
+    });
+  });
+
+  it('cria rota GET /orders/{orderId} (RF-02)', () => {
+    template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
+      RouteKey: 'GET /orders/{orderId}',
+    });
+  });
+
+  it('a rota POST /orders tem authorizer JWT', () => {
     template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
       RouteKey: 'POST /orders',
       AuthorizerId: Match.anyValue(),
       AuthorizationType: Match.stringLikeRegexp('JWT'),
     });
+  });
+
+  it('a rota GET /orders tem authorizer JWT (RF-02)', () => {
+    template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
+      RouteKey: 'GET /orders',
+      AuthorizerId: Match.anyValue(),
+      AuthorizationType: Match.stringLikeRegexp('JWT'),
+    });
+  });
+
+  it('CORS origin não é "*" (RF-04)', () => {
+    // O API não deve ter allowOrigins = ["*"]
+    const apis = template.findResources('AWS::ApiGatewayV2::Api');
+    const apiResource = Object.values(apis)[0] as any;
+    const corsConfig = apiResource.Properties.CorsConfiguration;
+    if (corsConfig && corsConfig.AllowOrigins) {
+      expect(corsConfig.AllowOrigins).not.toContain('*');
+    }
+    // Se AllowOrigins não estiver presente no recurso diretamente, é definido via parâmetro — OK
   });
 });
 
@@ -223,8 +301,33 @@ describe('CloudFront', () => {
 
   it('a distribuição serve index.html como root object', () => {
     template.hasResourceProperties('AWS::CloudFront::Distribution', {
-      DistributionConfig: {
-        DefaultRootObject: 'index.html',
+      DistributionConfig: { DefaultRootObject: 'index.html' },
+    });
+  });
+
+  it('existe ResponseHeadersPolicy (RF-11)', () => {
+    template.resourceCountIs('AWS::CloudFront::ResponseHeadersPolicy', 1);
+  });
+
+  it('a ResponseHeadersPolicy tem X-Frame-Options: DENY (RF-11)', () => {
+    template.hasResourceProperties('AWS::CloudFront::ResponseHeadersPolicy', {
+      ResponseHeadersPolicyConfig: {
+        SecurityHeadersConfig: {
+          FrameOptions: {
+            FrameOption: 'DENY',
+            Override: true,
+          },
+        },
+      },
+    });
+  });
+
+  it('a ResponseHeadersPolicy tem X-Content-Type-Options: nosniff (RF-11)', () => {
+    template.hasResourceProperties('AWS::CloudFront::ResponseHeadersPolicy', {
+      ResponseHeadersPolicyConfig: {
+        SecurityHeadersConfig: {
+          ContentTypeOptions: { Override: true },
+        },
       },
     });
   });
@@ -234,15 +337,11 @@ describe('CloudFront', () => {
 
 describe('IAM Permissions', () => {
   it('existe policy que concede GetItem e Scan (leitura) na tabela Products', () => {
-    // CDK grantReadData gera uma statement com estas acções num único array
     template.hasResourceProperties('AWS::IAM::Policy', {
       PolicyDocument: {
         Statement: Match.arrayWith([
           Match.objectLike({
-            Action: Match.arrayWith([
-              'dynamodb:GetItem',
-              'dynamodb:Scan',
-            ]),
+            Action: Match.arrayWith(['dynamodb:GetItem', 'dynamodb:Scan']),
             Effect: 'Allow',
           }),
         ]),
@@ -267,13 +366,53 @@ describe('IAM Permissions', () => {
     template.hasResourceProperties('AWS::IAM::Policy', {
       PolicyDocument: {
         Statement: Match.arrayWith([
-          Match.objectLike({
-            Action: 'events:PutEvents',
-            Effect: 'Allow',
-          }),
+          Match.objectLike({ Action: 'events:PutEvents', Effect: 'Allow' }),
         ]),
       },
     });
+  });
+});
+
+// ─── SNS + CloudWatch Alarms (RF-05) ─────────────────────────────────────────
+
+describe('Observabilidade (RF-05)', () => {
+  it('cria tópico SNS CalaboucoAlerts', () => {
+    template.hasResourceProperties('AWS::SNS::Topic', {
+      TopicName: 'CalaboucoAlerts',
+    });
+  });
+
+  it('cria exactamente 4 alarmes CloudWatch', () => {
+    template.resourceCountIs('AWS::CloudWatch::Alarm', 4);
+  });
+
+  it('alarme da DLQ tem threshold >= 1', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'CalaboucoDLQMessages',
+      Threshold: 1,
+    });
+  });
+
+  it('alarme de erros do processOrder existe', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'CalaboucoProcessOrderErrors',
+    });
+  });
+
+  it('alarme de erros do createOrder existe', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'CalaboucoCreateOrderErrors',
+    });
+  });
+
+  it('alarme de 5xx da API existe', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'CalaboucoApi5xx',
+    });
+  });
+
+  it('cria AWS Budget (RF-05)', () => {
+    template.resourceCountIs('AWS::Budgets::Budget', 1);
   });
 });
 

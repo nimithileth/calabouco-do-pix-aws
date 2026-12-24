@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /checkout.html
+Disallow: /carrinho.html
+Disallow: /perfil.html
+Disallow: /login.html
+Disallow: /api/
+
+Sitemap: https://d3eiz2ykv9d06r.cloudfront.net/sitemap.xml
