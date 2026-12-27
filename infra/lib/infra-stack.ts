@@ -18,6 +18,7 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as snsSubscriptions from 'aws-cdk-lib/aws-sns-subscriptions';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as cloudwatchActions from 'aws-cdk-lib/aws-cloudwatch-actions';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as path from 'path';
 
 export class InfraStack extends cdk.Stack {
@@ -26,28 +27,31 @@ export class InfraStack extends cdk.Stack {
 
     // ─── Parâmetros ───────────────────────────────────────────────────────────
 
-    // RF-04: origem CORS configurável via parâmetro de deploy
     const allowedOriginParam = new cdk.CfnParameter(this, 'AllowedOrigin', {
       type: 'String',
       default: 'https://d3eiz2ykv9d06r.cloudfront.net',
-      description: 'Origem permitida para CORS (URL pública do CloudFront)',
+      description: 'Origem CORS permitida (URL pública do CloudFront)',
     });
 
-    // RF-05: e-mail para alertas e budget
     const alertEmailParam = new cdk.CfnParameter(this, 'AlertEmail', {
       type: 'String',
       default: 'alertas@calabouco.dev',
-      description: 'E-mail para receber alertas CloudWatch e notificações de budget',
+      description: 'E-mail para alertas CloudWatch e budget',
     });
 
-    // RF-05: limite mensal de budget em USD
     const monthlyBudgetParam = new cdk.CfnParameter(this, 'MonthlyBudgetUSD', {
       type: 'Number',
       default: 10,
-      description: 'Limite mensal de custo em USD para o AWS Budget',
+      description: 'Limite mensal USD para AWS Budget',
     });
 
-    // ─── 1. Tabelas DynamoDB ───────────────────────────────────────────────────
+    const bedrockModelParam = new cdk.CfnParameter(this, 'BedrockModelId', {
+      type: 'String',
+      default: 'amazon.nova-micro-v1:0',
+      description: 'Model ID do Amazon Bedrock para o chatbot RAG',
+    });
+
+    // ─── 1. DynamoDB ───────────────────────────────────────────────────────────
 
     const productsTable = new dynamodb.Table(this, 'ProductsTable', {
       tableName: 'CalaboucoProducts',
@@ -63,7 +67,6 @@ export class InfraStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // RF-02: GSI para consultar pedidos por usuário sem Scan
     ordersTable.addGlobalSecondaryIndex({
       indexName: 'userEmail-createdAt-index',
       partitionKey: { name: 'userEmail', type: dynamodb.AttributeType.STRING },
@@ -71,13 +74,13 @@ export class InfraStack extends cdk.Stack {
       projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    // ─── 2. EventBridge Custom Bus ────────────────────────────────────────────
+    // ─── 2. EventBridge ───────────────────────────────────────────────────────
 
     const eventBus = new events.EventBus(this, 'CalaboucoEventBus', {
       eventBusName: 'CalaboucoEventBus',
     });
 
-    // ─── 3. SQS — Fila principal + DLQ (RF-01) ────────────────────────────────
+    // ─── 3. SQS + DLQ ─────────────────────────────────────────────────────────
 
     const ordersDlq = new sqs.Queue(this, 'CalaboucoOrdersDLQ', {
       queueName: 'CalaboucoOrdersDLQ',
@@ -87,13 +90,10 @@ export class InfraStack extends cdk.Stack {
     const ordersQueue = new sqs.Queue(this, 'CalaboucoOrdersQueue', {
       queueName: 'CalaboucoOrdersQueue',
       visibilityTimeout: cdk.Duration.seconds(30),
-      deadLetterQueue: {
-        queue: ordersDlq,
-        maxReceiveCount: 3,
-      },
+      deadLetterQueue: { queue: ordersDlq, maxReceiveCount: 3 },
     });
 
-    // ─── 4. Cognito + AutoConfirm Trigger ─────────────────────────────────────
+    // ─── 4. Cognito ───────────────────────────────────────────────────────────
 
     const autoConfirmUserFn = new lambda.Function(this, 'AutoConfirmUserFn', {
       runtime: lambda.Runtime.NODEJS_22_X,
@@ -105,35 +105,22 @@ export class InfraStack extends cdk.Stack {
       selfSignUpEnabled: true,
       signInAliases: { email: true },
       autoVerify: { email: true },
-      passwordPolicy: {
-        minLength: 6,
-        requireLowercase: true,
-        requireUppercase: false,
-        requireDigits: true,
-        requireSymbols: false,
-      },
-      lambdaTriggers: {
-        preSignUp: autoConfirmUserFn,
-      },
+      passwordPolicy: { minLength: 6, requireLowercase: true, requireUppercase: false, requireDigits: true, requireSymbols: false },
+      lambdaTriggers: { preSignUp: autoConfirmUserFn },
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
     const userPoolClient = userPool.addClient('CalaboucoWebClient', {
-      authFlows: {
-        userPassword: true,
-        userSrp: true,
-      },
+      authFlows: { userPassword: true, userSrp: true },
     });
 
-    // ─── 5. Lambdas de Produtos e Pedidos ─────────────────────────────────────
+    // ─── 5. Lambdas de comércio ───────────────────────────────────────────────
 
     const getProductsFn = new lambda.Function(this, 'GetProductsFn', {
       runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'getProducts.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
-      environment: {
-        PRODUCTS_TABLE: productsTable.tableName,
-      },
+      environment: { PRODUCTS_TABLE: productsTable.tableName },
     });
     productsTable.grantReadData(getProductsFn);
 
@@ -143,54 +130,84 @@ export class InfraStack extends cdk.Stack {
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
       environment: {
         ORDERS_TABLE: ordersTable.tableName,
-        PRODUCTS_TABLE: productsTable.tableName,  // RF-03: busca preço server-side
+        PRODUCTS_TABLE: productsTable.tableName,
         EVENT_BUS_NAME: eventBus.eventBusName,
       },
     });
     ordersTable.grantWriteData(createOrderFn);
-    productsTable.grantReadData(createOrderFn);   // RF-03: leitura do catálogo
+    productsTable.grantReadData(createOrderFn);
     eventBus.grantPutEventsTo(createOrderFn);
 
     const processOrderFn = new lambda.Function(this, 'ProcessOrderFn', {
       runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'processOrder.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
-      environment: {
-        ORDERS_TABLE: ordersTable.tableName,
-      },
+      environment: { ORDERS_TABLE: ordersTable.tableName },
     });
     ordersTable.grantReadWriteData(processOrderFn);
 
-    // RF-02: Lambda para consultar pedidos do usuário autenticado
     const getOrdersFn = new lambda.Function(this, 'GetOrdersFn', {
       runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'getOrders.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
-      environment: {
-        ORDERS_TABLE: ordersTable.tableName,
-        ORDERS_GSI_NAME: 'userEmail-createdAt-index',
-      },
+      environment: { ORDERS_TABLE: ordersTable.tableName, ORDERS_GSI_NAME: 'userEmail-createdAt-index' },
     });
     ordersTable.grantReadData(getOrdersFn);
 
-    // RF-01: EventBridge → SQS (substitui invocação direta da Lambda)
     const orderCreatedRule = new events.Rule(this, 'OrderCreatedRule', {
       eventBus,
-      eventPattern: {
-        detailType: ['OrderCreated'],
-      },
+      eventPattern: { detailType: ['OrderCreated'] },
     });
     orderCreatedRule.addTarget(new targets.SqsQueue(ordersQueue));
 
-    // RF-01: SQS → processOrderFn (com suporte a partial batch failures)
     processOrderFn.addEventSource(new lambdaEventSources.SqsEventSource(ordersQueue, {
       batchSize: 1,
       reportBatchItemFailures: true,
     }));
 
-    // ─── 6. API Gateway HTTP API ───────────────────────────────────────────────
+    // ─── 6. Lambdas de IA (Desafio 2) ─────────────────────────────────────────
 
-    // RF-04: CORS restrito ao domínio do CloudFront (parâmetro AllowedOrigin)
+    // Política IAM mínima para Bedrock — apenas InvokeModel nas duas Lambdas de IA
+    const bedrockInvokePolicy = new iam.Policy(this, 'BedrockInvokePolicy', {
+      policyName: 'CalaboucoBedrockInvokePolicy',
+      statements: [
+        new iam.PolicyStatement({
+          effect: iam.Effect.ALLOW,
+          actions: ['bedrock:InvokeModel'],
+          resources: ['*'], // Bedrock não suporta ARN por modelo individual no IAM — restrição por serviço
+        }),
+      ],
+    });
+
+    const semanticSearchFn = new lambda.Function(this, 'SemanticSearchFn', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: 'semanticSearch.handler',
+      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
+      timeout: cdk.Duration.seconds(29),
+      memorySize: 512,
+      environment: {
+        AWS_REGION_OVERRIDE: this.region,
+        EMBED_MODEL_ID: 'amazon.titan-embed-text-v2:0',
+      },
+    });
+    semanticSearchFn.role?.attachInlinePolicy(bedrockInvokePolicy);
+
+    const chatRagFn = new lambda.Function(this, 'ChatRagFn', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: 'chatRag.handler',
+      code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
+      timeout: cdk.Duration.seconds(29),
+      memorySize: 512,
+      environment: {
+        AWS_REGION_OVERRIDE: this.region,
+        EMBED_MODEL_ID: 'amazon.titan-embed-text-v2:0',
+        BEDROCK_MODEL_ID: bedrockModelParam.valueAsString,
+      },
+    });
+    chatRagFn.role?.attachInlinePolicy(bedrockInvokePolicy);
+
+    // ─── 7. API Gateway ───────────────────────────────────────────────────────
+
     const httpApi = new apigwv2.HttpApi(this, 'CalaboucoHttpApi', {
       corsPreflight: {
         allowOrigins: [allowedOriginParam.valueAsString],
@@ -204,40 +221,19 @@ export class InfraStack extends cdk.Stack {
     });
 
     const authorizer = new authorizers.HttpUserPoolAuthorizer(
-      'CalaboucoAuthorizer',
-      userPool,
-      { userPoolClients: [userPoolClient] }
+      'CalaboucoAuthorizer', userPool, { userPoolClients: [userPoolClient] }
     );
 
-    httpApi.addRoutes({
-      path: '/products',
-      methods: [apigwv2.HttpMethod.GET],
-      integration: new integrations.HttpLambdaIntegration('GetProductsIntegration', getProductsFn),
-    });
+    httpApi.addRoutes({ path: '/products', methods: [apigwv2.HttpMethod.GET], integration: new integrations.HttpLambdaIntegration('GetProductsIntegration', getProductsFn) });
+    httpApi.addRoutes({ path: '/orders', methods: [apigwv2.HttpMethod.POST], integration: new integrations.HttpLambdaIntegration('CreateOrderIntegration', createOrderFn), authorizer });
+    httpApi.addRoutes({ path: '/orders', methods: [apigwv2.HttpMethod.GET], integration: new integrations.HttpLambdaIntegration('GetOrdersIntegration', getOrdersFn), authorizer });
+    httpApi.addRoutes({ path: '/orders/{orderId}', methods: [apigwv2.HttpMethod.GET], integration: new integrations.HttpLambdaIntegration('GetOrderByIdIntegration', getOrdersFn), authorizer });
 
-    httpApi.addRoutes({
-      path: '/orders',
-      methods: [apigwv2.HttpMethod.POST],
-      integration: new integrations.HttpLambdaIntegration('CreateOrderIntegration', createOrderFn),
-      authorizer,
-    });
+    // Rotas de IA — públicas (sem autenticação JWT)
+    httpApi.addRoutes({ path: '/search', methods: [apigwv2.HttpMethod.GET], integration: new integrations.HttpLambdaIntegration('SemanticSearchIntegration', semanticSearchFn) });
+    httpApi.addRoutes({ path: '/chat', methods: [apigwv2.HttpMethod.POST], integration: new integrations.HttpLambdaIntegration('ChatRagIntegration', chatRagFn) });
 
-    // RF-02: rotas de consulta de pedidos autenticadas
-    httpApi.addRoutes({
-      path: '/orders',
-      methods: [apigwv2.HttpMethod.GET],
-      integration: new integrations.HttpLambdaIntegration('GetOrdersIntegration', getOrdersFn),
-      authorizer,
-    });
-
-    httpApi.addRoutes({
-      path: '/orders/{orderId}',
-      methods: [apigwv2.HttpMethod.GET],
-      integration: new integrations.HttpLambdaIntegration('GetOrderByIdIntegration', getOrdersFn),
-      authorizer,
-    });
-
-    // ─── 7. Bucket S3 Privado ─────────────────────────────────────────────────
+    // ─── 8. S3 + CloudFront ───────────────────────────────────────────────────
 
     const siteBucket = new s3.Bucket(this, 'CalaboucoSiteBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -245,42 +241,24 @@ export class InfraStack extends cdk.Stack {
       autoDeleteObjects: true,
     });
 
-    // ─── 8. CloudFront com OAC + headers de segurança (RF-11) ─────────────────
-
-    // RF-11: ResponseHeadersPolicy com X-Content-Type-Options, X-Frame-Options, Referrer-Policy
-    const securityHeadersPolicy = new cloudfront.ResponseHeadersPolicy(
-      this,
-      'CalaboucoSecurityHeaders',
-      {
-        responseHeadersPolicyName: 'CalaboucoSecurityHeaders',
-        securityHeadersBehavior: {
-          contentTypeOptions: { override: true },
-          frameOptions: {
-            frameOption: cloudfront.HeadersFrameOption.DENY,
-            override: true,
-          },
-          referrerPolicy: {
-            referrerPolicy: cloudfront.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
-            override: true,
-          },
-        },
-      }
-    );
+    const securityHeadersPolicy = new cloudfront.ResponseHeadersPolicy(this, 'CalaboucoSecurityHeaders', {
+      responseHeadersPolicyName: 'CalaboucoSecurityHeaders',
+      securityHeadersBehavior: {
+        contentTypeOptions: { override: true },
+        frameOptions: { frameOption: cloudfront.HeadersFrameOption.DENY, override: true },
+        referrerPolicy: { referrerPolicy: cloudfront.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN, override: true },
+      },
+    });
 
     const distribution = new cloudfront.Distribution(this, 'CalaboucoDistribution', {
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(siteBucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
         responseHeadersPolicy: securityHeadersPolicy,
-        // RF-11: ficheiros dinâmicos (HTML, config, manifests) sem cache agressivo
         cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
       },
-      // RF-11: ficheiros estáticos com hash podem ter cache longo (futuro bundler)
-      // additionalBehaviors['/assets/*'] com max-age=31536000 — preparado aqui como comentário
       defaultRootObject: 'index.html',
     });
-
-    // ─── 9. Deploy do Front-end + Invalidação de Cache ────────────────────────
 
     new s3deploy.BucketDeployment(this, 'DeployFrontend', {
       sources: [
@@ -297,85 +275,52 @@ export class InfraStack extends cdk.Stack {
       distributionPaths: ['/*'],
     });
 
-    // ─── 10. SNS + CloudWatch Alarms (RF-05) ──────────────────────────────────
+    // ─── 9. SNS + CloudWatch Alarms ───────────────────────────────────────────
 
     const alertTopic = new sns.Topic(this, 'CalaboucoAlerts', {
       topicName: 'CalaboucoAlerts',
       displayName: 'Calabouço do Pix — Alertas',
     });
-
-    alertTopic.addSubscription(
-      new snsSubscriptions.EmailSubscription(alertEmailParam.valueAsString)
-    );
-
+    alertTopic.addSubscription(new snsSubscriptions.EmailSubscription(alertEmailParam.valueAsString));
     const snsAction = new cloudwatchActions.SnsAction(alertTopic);
 
-    // Alarme: mensagens visíveis na DLQ > 0
+    const makeErrorAlarm = (id: string, name: string, fn: lambda.Function) =>
+      new cloudwatch.Alarm(this, id, {
+        alarmName: name,
+        metric: fn.metricErrors({ period: cdk.Duration.minutes(1), statistic: 'Sum' }),
+        threshold: 1,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        evaluationPeriods: 1,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      });
+
     const dlqAlarm = new cloudwatch.Alarm(this, 'DlqMessagesAlarm', {
       alarmName: 'CalaboucoDLQMessages',
-      alarmDescription: 'Mensagens na DLQ de pedidos — requer investigação',
-      metric: ordersDlq.metricApproximateNumberOfMessagesVisible({
-        period: cdk.Duration.minutes(1),
-        statistic: 'Maximum',
-      }),
+      metric: ordersDlq.metricApproximateNumberOfMessagesVisible({ period: cdk.Duration.minutes(1), statistic: 'Maximum' }),
       threshold: 1,
       comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
       evaluationPeriods: 1,
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
-    dlqAlarm.addAlarmAction(snsAction);
 
-    // Alarme: erros na Lambda processOrder
-    const processOrderErrorsAlarm = new cloudwatch.Alarm(this, 'ProcessOrderErrorsAlarm', {
-      alarmName: 'CalaboucoProcessOrderErrors',
-      alarmDescription: 'Erros na Lambda processOrder',
-      metric: processOrderFn.metricErrors({
-        period: cdk.Duration.minutes(1),
-        statistic: 'Sum',
-      }),
-      threshold: 1,
-      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-      evaluationPeriods: 1,
-      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-    });
-    processOrderErrorsAlarm.addAlarmAction(snsAction);
+    const processOrderErrorsAlarm = makeErrorAlarm('ProcessOrderErrorsAlarm', 'CalaboucoProcessOrderErrors', processOrderFn);
+    const createOrderErrorsAlarm  = makeErrorAlarm('CreateOrderErrorsAlarm',  'CalaboucoCreateOrderErrors',  createOrderFn);
+    const semanticSearchErrorsAlarm = makeErrorAlarm('SemanticSearchErrorsAlarm', 'CalaboucoSemanticSearchErrors', semanticSearchFn);
+    const chatRagErrorsAlarm = makeErrorAlarm('ChatRagErrorsAlarm', 'CalaboucoChatRagErrors', chatRagFn);
 
-    // Alarme: erros na Lambda createOrder
-    const createOrderErrorsAlarm = new cloudwatch.Alarm(this, 'CreateOrderErrorsAlarm', {
-      alarmName: 'CalaboucoCreateOrderErrors',
-      alarmDescription: 'Erros na Lambda createOrder',
-      metric: createOrderFn.metricErrors({
-        period: cdk.Duration.minutes(1),
-        statistic: 'Sum',
-      }),
-      threshold: 1,
-      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-      evaluationPeriods: 1,
-      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-    });
-    createOrderErrorsAlarm.addAlarmAction(snsAction);
-
-    // Alarme: erros 5xx no API Gateway
     const api5xxAlarm = new cloudwatch.Alarm(this, 'Api5xxAlarm', {
       alarmName: 'CalaboucoApi5xx',
-      alarmDescription: 'Erros 5xx no API Gateway',
-      metric: new cloudwatch.Metric({
-        namespace: 'AWS/ApiGateway',
-        metricName: '5XXError',
-        dimensionsMap: {
-          ApiId: httpApi.apiId,
-        },
-        period: cdk.Duration.minutes(1),
-        statistic: 'Sum',
-      }),
+      metric: new cloudwatch.Metric({ namespace: 'AWS/ApiGateway', metricName: '5XXError', dimensionsMap: { ApiId: httpApi.apiId }, period: cdk.Duration.minutes(1), statistic: 'Sum' }),
       threshold: 1,
       comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
       evaluationPeriods: 1,
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
-    api5xxAlarm.addAlarmAction(snsAction);
 
-    // ─── 11. AWS Budget (RF-05) ───────────────────────────────────────────────
+    [dlqAlarm, processOrderErrorsAlarm, createOrderErrorsAlarm, semanticSearchErrorsAlarm, chatRagErrorsAlarm, api5xxAlarm]
+      .forEach((a) => a.addAlarmAction(snsAction));
+
+    // ─── 10. AWS Budget ───────────────────────────────────────────────────────
 
     new cdk.CfnResource(this, 'CalaboucoBudget', {
       type: 'AWS::Budgets::Budget',
@@ -384,33 +329,16 @@ export class InfraStack extends cdk.Stack {
           BudgetName: 'CalaboucoBudget',
           BudgetType: 'COST',
           TimeUnit: 'MONTHLY',
-          BudgetLimit: {
-            Amount: monthlyBudgetParam.valueAsNumber,
-            Unit: 'USD',
-          },
+          BudgetLimit: { Amount: monthlyBudgetParam.valueAsNumber, Unit: 'USD' },
         },
         NotificationsWithSubscribers: [
           {
-            Notification: {
-              NotificationType: 'ACTUAL',
-              ComparisonOperator: 'GREATER_THAN',
-              Threshold: 80,
-              ThresholdType: 'PERCENTAGE',
-            },
-            Subscribers: [
-              { SubscriptionType: 'EMAIL', Address: alertEmailParam.valueAsString },
-            ],
+            Notification: { NotificationType: 'ACTUAL', ComparisonOperator: 'GREATER_THAN', Threshold: 80, ThresholdType: 'PERCENTAGE' },
+            Subscribers: [{ SubscriptionType: 'EMAIL', Address: alertEmailParam.valueAsString }],
           },
           {
-            Notification: {
-              NotificationType: 'FORECASTED',
-              ComparisonOperator: 'GREATER_THAN',
-              Threshold: 100,
-              ThresholdType: 'PERCENTAGE',
-            },
-            Subscribers: [
-              { SubscriptionType: 'EMAIL', Address: alertEmailParam.valueAsString },
-            ],
+            Notification: { NotificationType: 'FORECASTED', ComparisonOperator: 'GREATER_THAN', Threshold: 100, ThresholdType: 'PERCENTAGE' },
+            Subscribers: [{ SubscriptionType: 'EMAIL', Address: alertEmailParam.valueAsString }],
           },
         ],
       },
@@ -418,12 +346,7 @@ export class InfraStack extends cdk.Stack {
 
     // ─── Outputs ─────────────────────────────────────────────────────────────
 
-    new cdk.CfnOutput(this, 'ApiEndpointURL', {
-      value: httpApi.apiEndpoint,
-    });
-
-    new cdk.CfnOutput(this, 'LojaPublicaURL', {
-      value: `https://${distribution.distributionDomainName}`,
-    });
+    new cdk.CfnOutput(this, 'ApiEndpointURL', { value: httpApi.apiEndpoint });
+    new cdk.CfnOutput(this, 'LojaPublicaURL', { value: `https://${distribution.distributionDomainName}` });
   }
 }

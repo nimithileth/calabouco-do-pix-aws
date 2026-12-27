@@ -330,3 +330,59 @@ describe('GEO — arquivos estáticos obrigatórios (RF-07, RF-08, RF-09, RF-10)
     expect(temJsonLd).toBe(true);
   });
 });
+
+// ─── Testes de IA — logo, og:image e widget de chat (Desafio 2) ───────────────
+
+describe('IA — identidade visual e widget de chat (Desafio 2)', () => {
+  it('logo-sem-fundo.png existe no frontend/', () => {
+    expect(existsSync(join(FRONTEND_DIR, 'logo-sem-fundo.png'))).toBe(true);
+  });
+
+  it('og-cover.jpeg existe no frontend/', () => {
+    expect(existsSync(join(FRONTEND_DIR, 'og-cover.jpeg'))).toBe(true);
+  });
+
+  it('index.html referencia og-cover.jpeg (não .jpg ou .png errado)', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).toContain('og-cover.jpeg');
+  });
+
+  it('index.html tem o widget de chat com id="chat-widget"', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).toContain('id="chat-widget"');
+  });
+
+  it('index.html tem sugestões rápidas de chat', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).toContain('chatSuggest(');
+  });
+
+  it('index.html tem a função sendChatMessage', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).toContain('sendChatMessage');
+  });
+
+  it('index.html referencia logo-sem-fundo.png no header', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).toContain('logo-sem-fundo.png');
+  });
+
+  it('index.html tem busca semântica (handleSearch)', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).toContain('handleSearch');
+  });
+
+  it('products-enriched.json existe em backend/data/', () => {
+    expect(existsSync(join(FRONTEND_DIR, '../backend/data/products-enriched.json'))).toBe(true);
+  });
+
+  it('products-enriched.json tem 20 produtos com campo tags', () => {
+    const content = readFileSync(join(FRONTEND_DIR, '../backend/data/products-enriched.json'), 'utf-8');
+    const products = JSON.parse(content);
+    expect(products).toHaveLength(20);
+    products.forEach((p) => {
+      expect(Array.isArray(p.tags)).toBe(true);
+      expect(p.tags.length).toBeGreaterThan(0);
+    });
+  });
+});

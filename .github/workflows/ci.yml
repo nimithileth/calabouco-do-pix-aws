@@ -24,6 +24,7 @@ jobs:
             infra/package-lock.json
             backend/package-lock.json
             frontend/__tests__/package-lock.json
+            scripts/package-lock.json
 
       - name: Install — infra
         run: npm ci
@@ -37,8 +38,18 @@ jobs:
         run: npm ci
         working-directory: frontend/__tests__
 
+      - name: Install — scripts
+        run: npm install
+        working-directory: scripts
+
       - name: Generate JSON-LD catalog (RF-08)
         run: node scripts/generate-jsonld.mjs
+
+      - name: Enrich catalog dry-run (Desafio 2)
+        run: node scripts/enrich-catalog.mjs --dry-run
+
+      - name: Generate embeddings dry-run (Desafio 2)
+        run: node scripts/generate-embeddings.mjs --dry-run
 
       - name: Test — Infra CDK
         run: node node_modules/jest/bin/jest.js --no-coverage --forceExit --ci

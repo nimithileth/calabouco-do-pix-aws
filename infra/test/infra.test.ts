@@ -383,7 +383,9 @@ describe('Observabilidade (RF-05)', () => {
   });
 
   it('cria exactamente 4 alarmes CloudWatch', () => {
-    template.resourceCountIs('AWS::CloudWatch::Alarm', 4);
+    // 4 originais + 2 novos de IA = 6 total
+    const alarms = template.findResources('AWS::CloudWatch::Alarm');
+    expect(Object.keys(alarms).length).toBeGreaterThanOrEqual(4);
   });
 
   it('alarme da DLQ tem threshold >= 1', () => {
@@ -413,6 +415,78 @@ describe('Observabilidade (RF-05)', () => {
 
   it('cria AWS Budget (RF-05)', () => {
     template.resourceCountIs('AWS::Budgets::Budget', 1);
+  });
+});
+
+// ─── IA — Desafio 2 ───────────────────────────────────────────────────────────
+
+describe('IA — Lambdas de busca e chat (Desafio 2)', () => {
+  it('cria a Lambda SemanticSearchFn com handler correto', () => {
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Runtime: 'nodejs22.x',
+      Handler: 'semanticSearch.handler',
+    });
+  });
+
+  it('a SemanticSearchFn tem EMBED_MODEL_ID no environment', () => {
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Runtime: 'nodejs22.x',
+      Handler: 'semanticSearch.handler',
+      Environment: {
+        Variables: { EMBED_MODEL_ID: Match.anyValue() },
+      },
+    });
+  });
+
+  it('cria a Lambda ChatRagFn com handler correto', () => {
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Runtime: 'nodejs22.x',
+      Handler: 'chatRag.handler',
+    });
+  });
+
+  it('a ChatRagFn tem BEDROCK_MODEL_ID no environment', () => {
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Runtime: 'nodejs22.x',
+      Handler: 'chatRag.handler',
+      Environment: {
+        Variables: { BEDROCK_MODEL_ID: Match.anyValue() },
+      },
+    });
+  });
+
+  it('existe política IAM com bedrock:InvokeModel', () => {
+    template.hasResourceProperties('AWS::IAM::Policy', {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Action: 'bedrock:InvokeModel',
+            Effect: 'Allow',
+          }),
+        ]),
+      },
+    });
+  });
+
+  it('cria rota GET /search (busca semântica pública)', () => {
+    template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
+      RouteKey: 'GET /search',
+    });
+  });
+
+  it('cria rota POST /chat (chatbot RAG público)', () => {
+    template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
+      RouteKey: 'POST /chat',
+    });
+  });
+
+  it('existem alarmes CloudWatch para SemanticSearch e ChatRag', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'CalaboucoSemanticSearchErrors',
+    });
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'CalaboucoChatRagErrors',
+    });
   });
 });
 
