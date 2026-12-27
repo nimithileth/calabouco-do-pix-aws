@@ -1,22 +1,630 @@
 [
-  {"id":1,"nome":"Baldur's Gate: Enhanced Edition","categoria":"RPG / Dungeons & Dragons","preco":59.90,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/228280/library_600x900.jpg","descricao":"O clássico que originou a lenda. Siga a jornada de um órfão em busca de suas origens em um mundo de conspirações e magia, em pleno coração dos Reinos Esquecidos. A Enhanced Edition restaura o RPG original com conteúdo novo e melhorias modernas.","tags":["crpg","fantasia","d&d","isometrico","classico"],"sinopseExpandida":"Clássico CRPG isométrico ambientado nos Reinos Esquecidos de D&D. Narrativa focada em escolhas morais e identidade do protagonista.","publicoAlvo":"Fãs de CRPG clássico e D&D","mecanicasPrincipais":["combate por iniciativa","gestão de grupo","diálogos ramificados"],"estiloDeJogo":"CRPG isométrico, ritmo pausado","dificuldadePercebida":"moderada"},
-  {"id":2,"nome":"Baldur's Gate II: Enhanced Edition","categoria":"RPG / Dungeons & Dragons","preco":59.90,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/257350/library_600x900.jpg","descricao":"A sequência aclamada como um dos maiores RPGs já feitos. Continue a saga do Filho de Bhaal enfrentando o arquimago Irenicus em uma aventura épica de vontade, poder e redenção.","tags":["crpg","fantasia","d&d","isometrico","narrativa"],"sinopseExpandida":"Considerado por muitos o melhor CRPG já feito. Enredo denso com vilão memorável e sistema de magia aprofundado.","publicoAlvo":"Veteranos de RPG de mesa e CRPG","mecanicasPrincipais":["combate em tempo real com pausa","magias avançadas","romances"],"estiloDeJogo":"CRPG isométrico narrativo","dificuldadePercebida":"alta"},
-  {"id":3,"nome":"Baldur's Gate 3","categoria":"RPG / Dungeons & Dragons","preco":199.99,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/1086940/library_600x900.jpg","descricao":"Um RPG épico baseado em Dungeons & Dragons 5ª edição. Monte seu grupo, tome decisões que mudam o mundo e enfrente o Flagelo das Mentes em uma das aventuras mais ricas já criadas.","tags":["rpg","d&d","turnos","coop","multijogador","escolhas"],"sinopseExpandida":"RPG moderno baseado em D&D 5e com liberdade extrema de escolha, construção de personagem e multiplayer cooperativo.","publicoAlvo":"Jogadores de RPG moderno e fãs de D&D 5e","mecanicasPrincipais":["combate em turnos por grade","co-op 4 jogadores","rolagem de dados","diálogos ramificados"],"estiloDeJogo":"RPG de turnos moderno, alta liberdade","dificuldadePercebida":"moderada"},
-  {"id":4,"nome":"Divinity: Original Sin - Enhanced Edition","categoria":"RPG / Turnos","preco":54.90,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/373420/library_600x900.jpg","descricao":"Explore o mundo de Rivellon com um amigo em co-op local ou online. Combate por turnos profundo, puzzles criativos e uma narrativa cheia de escolhas morais que definem quem você é.","tags":["rpg","turnos","coop","puzzle","fantasia","moralidade"],"sinopseExpandida":"RPG tático por turnos com forte ênfase em cooperação, magia elemental e dilemas morais que definem o rumo da história.","publicoAlvo":"Fãs de jogos co-op e RPG tático","mecanicasPrincipais":["combate elementar por turnos","co-op local/online","puzzles ambientais"],"estiloDeJogo":"RPG tático cooperativo","dificuldadePercebida":"moderada"},
-  {"id":5,"nome":"Divinity: Original Sin 2 - Definitive Edition","categoria":"RPG / Turnos","preco":234.10,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/435150/library_600x900.jpg","descricao":"Vencedor de múltiplos prêmios de jogo do ano. Escolha entre seis raças únicas, forme seu grupo e lute pelo direito de se tornar um deus em um mundo que teme a magia.","tags":["rpg","turnos","coop","narrativa","divinity","fantasia"],"sinopseExpandida":"Evolução do Original Sin com narrativa mais profunda, sistema de habilidades expandido e combate refinado.","publicoAlvo":"Fãs de RPG tático e narrativa imersiva","mecanicasPrincipais":["combate por turnos em AP","origem de personagem","co-op 4 jogadores"],"estiloDeJogo":"RPG tático narrativo de alto calibre","dificuldadePercebida":"alta"},
-  {"id":6,"nome":"The Elder Scrolls IV: Oblivion Remastered","categoria":"RPG / Mundo Aberto","preco":264.90,"imagem":"https://shared.steamstatic.com/store_item_assets/steam/apps/2623190/b52322f78cbdc7e6c267d873056abba7916f7ff3/library_600x900_2x.jpg?t=1753715747","descricao":"O RPG de mundo aberto que definiu uma geração, reconstruído com visuais deslumbrantes no Unreal Engine 5. Explore Cyrodiil como nunca antes, com a mesma liberdade irresistível do clássico de 2006.","tags":["rpg","mundo-aberto","elder-scrolls","fantasia","exploracao","remaster"],"sinopseExpandida":"Reconstrução do clássico de 2006 com gráficos modernos em Unreal Engine 5, mantendo a liberdade de exploração que definiu uma geração.","publicoAlvo":"Fãs de mundo aberto e da franquia TES","mecanicasPrincipais":["exploração livre","builds de personagem","missões de guilda"],"estiloDeJogo":"RPG de mundo aberto, pace próprio","dificuldadePercebida":"baixa a moderada"},
-  {"id":7,"nome":"The Elder Scrolls V: Skyrim","categoria":"RPG / Mundo Aberto","preco":149.00,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/489830/library_600x900.jpg","descricao":"O Dovahkiin desperta em uma terra de vikings, dragões e magias ancestrais. Explore cavernas geladas, cidades imponentes e masmorras esquecidas no RPG de mundo aberto que definiu uma geração.","tags":["rpg","mundo-aberto","elder-scrolls","dragao","exploracao","sandbox"],"sinopseExpandida":"O Dovahkiin desvenda o segredo dos dragões numa terra nórdica vasta. Um dos RPGs mais vendidos da história com conteúdo quase infinito.","publicoAlvo":"Amplo — do iniciante ao veterano de RPG","mecanicasPrincipais":["sistema Shout de dragão","crafting","exploração aberta"],"estiloDeJogo":"Sandbox RPG de mundo aberto","dificuldadePercebida":"baixa a moderada"},
-  {"id":8,"nome":"Dragon Age: Origins","categoria":"RPG / Fantasia","preco":74.99,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/47810/library_600x900.jpg","descricao":"A origem de uma das franquias mais amadas da BioWare. Escolha entre seis origens distintas e lidere a última ordem dos Caçadores de Darkspawn em uma guerra épica pela sobrevivência de Ferelden.","tags":["rpg","fantasia","dark-fantasy","bioware","narrativa","origem"],"sinopseExpandida":"Exploração de um mundo de fantasia sombria onde a origem do personagem muda o prólogo e as relações.","publicoAlvo":"Fãs de dark fantasy e narrativa BioWare","mecanicasPrincipais":["combate tático em pausa","sistema de origem","aprovação de companheiros"],"estiloDeJogo":"RPG tático narrativo com ênfase em personagens","dificuldadePercebida":"moderada a alta"},
-  {"id":9,"nome":"Dragon Age II","categoria":"RPG / Fantasia","preco":74.99,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/1238040/library_600x900.jpg","descricao":"Você é Hawke, um refugiado que se torna lenda. Uma história mais íntima e pessoal que examina o custo do poder, a instabilidade política e o que significa defender aqueles que você ama.","tags":["rpg","fantasia","bioware","narrativa","pessoal"],"sinopseExpandida":"História mais íntima focada em um personagem e sua família, com escolhas que afetam relações pessoais.","publicoAlvo":"Fãs de narrativa centrada em personagens","mecanicasPrincipais":["combate de ação com pausa","sistema de lealdade","importação de save"],"estiloDeJogo":"RPG de ação narrativo pessoal","dificuldadePercebida":"moderada"},
-  {"id":10,"nome":"Dragon Age: Inquisition","categoria":"RPG / Fantasia","preco":209.00,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/1222690/library_600x900.jpg","descricao":"Assuma o papel do Inquisidor e comande um exército de heróis para fechar uma fissura que ameaça rasgar o mundo. Escolhas políticas, alianças e romances moldam o destino de Thedas.","tags":["rpg","fantasia","bioware","mundo-aberto","inquisicao","politico"],"sinopseExpandida":"Jogo do Ano 2014. Combina exploração de mundo aberto com gestão de uma inquisição e decisões políticas de grande escala.","publicoAlvo":"Fãs de RPG de grande escala e BioWare","mecanicasPrincipais":["exploração em zonas abertas","table des stratèges","romances e alianças"],"estiloDeJogo":"RPG de grande escala com politica e exploração","dificuldadePercebida":"moderada"},
-  {"id":11,"nome":"Dragon Age: The Veilguard","categoria":"RPG / Fantasia","preco":249.00,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/1845910/library_600x900.jpg","descricao":"O capítulo mais recente da saga. Reúna a Guarda do Véu e enfrente deuses élvicos despertados em uma aventura que une os fios da trilogia em um confronto de proporções mitológicas.","tags":["rpg","fantasia","bioware","acao","veilguard","elfico"],"sinopseExpandida":"Capítulo final da saga Dragon Age com visual renovado e ritmo mais ágil de combate.","publicoAlvo":"Seguidores da franquia Dragon Age","mecanicasPrincipais":["combate de ação em tempo real","poderes da Guarda do Véu","companheiros especializados"],"estiloDeJogo":"RPG de ação narrativo moderno","dificuldadePercebida":"moderada"},
-  {"id":12,"nome":"Pathfinder: Wrath of the Righteous","categoria":"RPG / cRPG","preco":99.90,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/1184370/library_600x900.jpg","descricao":"Lidere uma cruzada sagrada contra uma invasão demoníaca em um RPG com profundidade de sistema de regras inigualável. Escolha entre mais de 25 classes e torne-se uma lenda.","tags":["crpg","pathfinder","fantasia","turnos","cruzada","dificil"],"sinopseExpandida":"CRPG de regras densas baseado no sistema Pathfinder com modo mítico e uma cruzada para gerir.","publicoAlvo":"Fãs de CRPG clássico e RPG de mesa Pathfinder","mecanicasPrincipais":["combate por turnos ou em tempo real","progressão mítica","gestão de cruzada"],"estiloDeJogo":"CRPG denso e complexo","dificuldadePercebida":"muito alta"},
-  {"id":13,"nome":"Pillars of Eternity II: Deadfire","categoria":"RPG / cRPG","preco":74.90,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/560130/library_600x900.jpg","descricao":"Persiga um deus fugitivo pelos mares do arquipélago Deadfire em um RPG isométrico com narrativa de tirar o fôlego, combate em tempo real com pausa e um sistema de reputação reativo.","tags":["crpg","isometrico","marinha","narrativa","turnos","reputacao"],"sinopseExpandida":"CRPG isométrico com cenário de piratas e deuses, sistema de reputação com facções e combate com pausa.","publicoAlvo":"Fãs de CRPG isométrico e narrativas de aventura marítima","mecanicasPrincipais":["combate em tempo real com pausa","gestão de reputação","exploração naval"],"estiloDeJogo":"CRPG isométrico narrativo","dificuldadePercebida":"moderada a alta"},
-  {"id":14,"nome":"Tyranny","categoria":"RPG / cRPG","preco":59.90,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/362960/library_600x900.jpg","descricao":"E se o mal já tivesse vencido? Você é um funcionário do senhor das trevas Kyros e deve aplicar sua vontade em um mundo conquistado. Suas escolhas determinam quem sobrevive — e quem não.","tags":["crpg","isometrico","vilao","moralidade","narrativa","politico"],"sinopseExpandida":"RPG onde você serve o lado vencedor do mal. Escolhas moldam o destino de um mundo já conquistado.","publicoAlvo":"Fãs de narrativas morais complexas e CRPG","mecanicasPrincipais":["sistema de editos","reputação com facções","combate tático em pausa"],"estiloDeJogo":"CRPG narrativo com ênfase em moral","dificuldadePercebida":"moderada"},
-  {"id":15,"nome":"Dark Souls Remastered","categoria":"RPG / Souls-like","preco":154.90,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/570940/library_600x900.jpg","descricao":"O clássico que redefiniu o gênero. Explore Lordran em alta definição a 60fps, enfrente chefes brutais e desvende uma das narrativas mais densas e misteriosas já construídas em um RPG de ação.","tags":["souls-like","acao","rpg","desafiador","narrativa-ambiental","dark-souls"],"sinopseExpandida":"O original que definiu o souls-like. Narrativa contada pelo ambiente, mortalidade alta e satisfação pura.","publicoAlvo":"Jogadores que buscam desafio real e atmosfera","mecanicasPrincipais":["stamina management","parry e dodge","bonfire progression"],"estiloDeJogo":"Action RPG desafiador com narrativa ambiental","dificuldadePercebida":"muito alta"},
-  {"id":16,"nome":"Dark Souls II: Scholar of the First Sin","categoria":"RPG / Souls-like","preco":129.90,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/335300/library_600x900.jpg","descricao":"A edição definitiva do segundo capítulo da saga. Inimigos reposicionados, novos encontros e um enredo expandido transformam esta versão em uma experiência renovada para veteranos e iniciantes.","tags":["souls-like","acao","rpg","desafiador","inimigos-reposicionados","dark-souls"],"sinopseExpandida":"Versão definitiva do segundo capítulo com inimigos reposicionados e DLCs integrados.","publicoAlvo":"Fãs da franquia Souls e veteranos do gênero","mecanicasPrincipais":["combate de posicionamento","coleção de almas","adaptabilidade de atributo"],"estiloDeJogo":"Action RPG desafiador com construção profunda","dificuldadePercebida":"muito alta"},
-  {"id":17,"nome":"Dark Souls III","categoria":"RPG / Souls-like","preco":229.90,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/374320/library_600x900.jpg","descricao":"O capítulo final da trilogia. Combate mais fluido, chefes espetaculares e uma direção de arte deslumbrante culminam no adeus mais grandioso que o gênero já recebeu.","tags":["souls-like","acao","rpg","desafiador","conclusao-trilogia","dark-souls"],"sinopseExpandida":"Capítulo final e mais fluido da trilogia. Chefes memoráveis e um desfecho épico para o ciclo do Fogo.","publicoAlvo":"Veteranos de Souls e novatos ao gênero","mecanicasPrincipais":["combate rápido e fluido","FP para magias/técnicas","invasões e PvP"],"estiloDeJogo":"Action RPG desafiador e cinematográfico","dificuldadePercebida":"muito alta"},
-  {"id":18,"nome":"Elden Ring","categoria":"RPG / Souls-like","preco":274.50,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/1245620/library_600x900.jpg","descricao":"Uma colaboração entre Hidetaka Miyazaki e George R. R. Martin. Explore as Terras Intermédias em um vasto mundo aberto repleto de reinos, dungeons, chefes lendários e uma mitologia profunda.","tags":["souls-like","mundo-aberto","acao","rpg","george-rr-martin","lendario"],"sinopseExpandida":"Souls-like em mundo aberto co-escrito por George R.R. Martin. A maior conquista de FromSoftware.","publicoAlvo":"Fãs de Souls e de mundo aberto épico","mecanicasPrincipais":["exploração em Torrent","arte de guerra","magia das runas"],"estiloDeJogo":"Open world action RPG desafiador","dificuldadePercebida":"muito alta"},
-  {"id":19,"nome":"World of Warcraft","categoria":"MMORPG / Assinatura","tipo":"assinatura","imagem":"https://wow.zamimg.com/uploads/screenshots/normal/479997.jpg","descricao":"O MMORPG que definiu um gênero. Explore o vasto mundo de Azeroth com milhões de jogadores, enfrente masmorras épicas, guerras entre facções e expansões que adicionam continentes inteiros ao jogo.","planos":[{"id":"wow-1m","label":"1 mês","duracao":"30 dias","preco":54.90},{"id":"wow-3m","label":"3 meses","duracao":"90 dias","preco":153.71,"desconto":"6% de desconto"},{"id":"wow-6m","label":"6 meses","duracao":"180 dias","preco":285.45,"desconto":"13% de desconto"},{"id":"wow-12m","label":"12 meses","duracao":"365 dias","preco":570.90,"desconto":"13% de desconto"}],"tags":["mmorpg","assinatura","mundo-aberto","multijogador","azeroth","raids"],"sinopseExpandida":"O MMORPG que definiu o gênero moderno. 20 anos de conteúdo, expansões e comunidade global.","publicoAlvo":"Fãs de MMO, competitivo e comunidade online","mecanicasPrincipais":["raids de 10/25 jogadores","pvp arenas e battlegrounds","progressão de classe"],"estiloDeJogo":"MMORPG massivo com assinatura mensal","dificuldadePercebida":"variável por conteúdo"},
-  {"id":20,"nome":"Avowed","categoria":"RPG / Fantasia","preco":249.00,"imagem":"https://cdn.akamai.steamstatic.com/steam/apps/2457220/library_600x900.jpg","descricao":"Um RPG de ação em primeira pessoa ambientado no mundo de Eora, da Obsidian Entertainment. Explore as enigmáticas Terras Vivas, forje alianças, revele conspirações e empunhe magia e aço para moldar o destino de uma terra em turbulência.","tags":["rpg","acao","fantasia","obsidian","eora","exploracao"],"sinopseExpandida":"RPG de ação em primeira pessoa no universo de Pillars of Eternity, com narrativa profunda e combate ágil.","publicoAlvo":"Fãs de RPG de ação e do universo Pillars","mecanicasPrincipais":["combate de ação em FPP","magia de Eora","exploração de mundo vivo"],"estiloDeJogo":"RPG de ação narrativo em primeira pessoa","dificuldadePercebida":"moderada"}
+  {
+    "id": 1,
+    "nome": "Baldur's Gate: Enhanced Edition",
+    "categoria": "RPG / Dungeons & Dragons",
+    "preco": 59.9,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/228280/library_600x900.jpg",
+    "descricao": "O clássico que originou a lenda. Siga a jornada de um órfão em busca de suas origens em um mundo de conspirações e magia, em pleno coração dos Reinos Esquecidos. A Enhanced Edition restaura o RPG original com conteúdo novo e melhorias modernas.",
+    "tags": [
+      "rpg, baldur, aventura, conspirações, magia"
+    ],
+    "sinopseExpandida": "baldur's gate: enhanced edition oferece uma experiência de rpg com uma narrativa envolvente e uma atmosfera de fantasia medieval, repleta de elementos mágicos e desafios intrigantes.",
+    "publicoAlvo": "jogadores de rpg que apreciam histórias profundas e complexas",
+    "mecanicasPrincipais": [
+      "interações sociais complexas",
+      "combate em turnos",
+      "criação de personagens personalizada",
+      "exploração de dungeons",
+      "magia e feitiços"
+    ],
+    "estiloDeJogo": "jogo de rpg de ação com elementos de estratégia e narrativa",
+    "dificuldadePercebida": "alta"
+  },
+  {
+    "id": 2,
+    "nome": "Baldur's Gate II: Enhanced Edition",
+    "categoria": "RPG / Dungeons & Dragons",
+    "preco": 59.9,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/257350/library_600x900.jpg",
+    "descricao": "A sequência aclamada como um dos maiores RPGs já feitos. Continue a saga do Filho de Bhaal enfrentando o arquimago Irenicus em uma aventura épica de vontade, poder e redenção.",
+    "tags": [
+      "rpg, dnd, aventura, epico, redencao"
+    ],
+    "sinopseExpandida": "baldur's gate ii oferece uma experiência de rpg imersiva com uma narrativa profunda sobre vontade e poder, repleta de combates estratégicos e escolhas que afetam o destino do mundo.",
+    "publicoAlvo": "jogadores de rpg que apreciam narrativas complexas e sistemas de combate táticos",
+    "mecanicasPrincipais": [
+      "sistema de combate em turnos",
+      "sistema de habilidades baseado em pontos de habilidade",
+      "decisões que impactam a história",
+      "interações com uma vasta gama de personagens",
+      "exploração de dungeons detalhadas"
+    ],
+    "estiloDeJogo": "jogo de rpg tático com foco em narrativa e exploração",
+    "dificuldadePercebida": "muito alta"
+  },
+  {
+    "id": 3,
+    "nome": "Baldur's Gate 3",
+    "categoria": "RPG / Dungeons & Dragons",
+    "preco": 199.99,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/1086940/library_600x900.jpg",
+    "descricao": "Um RPG épico baseado em Dungeons & Dragons 5ª edição. Monte seu grupo, tome decisões que mudam o mundo e enfrente o Flagelo das Mentes em uma das aventuras mais ricas já criadas.",
+    "dlcs": [
+      {
+        "id": "bg3-deluxe",
+        "nome": "Digital Deluxe Edition DLC",
+        "descricao": "Inclui itens cosméticos exclusivos: dado personalizado, máscara do Metamorfo (de Divinity: OS2), arte digital, trilha sonora e pacote de pinturas.",
+        "preco": 97.45,
+        "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/2378500/header.jpg"
+      }
+    ],
+    "tags": [
+      "rpg",
+      "dnd",
+      "aventura",
+      "decisao",
+      "fantasia"
+    ],
+    "sinopseExpandida": "Explore mundos intrincados e faça escolhas que moldam o destino em um RPG de tabuleiro baseado em Dungeons & Dragons 5ª edição. Enfrente inimigos e desvenda mistérios em uma experiência de jogo imersiva.",
+    "publicoAlvo": "jogadores de RPG que apreciam narrativas ricas e complexas",
+    "mecanicasPrincipais": [
+      "interações decisivas que afetam o mundo",
+      "combate tático em turnos",
+      "criação personalizada de personagens",
+      "exploração de dungeons variadas",
+      "sistema de habilidades e magia"
+    ],
+    "estiloDeJogo": "RPG de interpretação de personagens com foco em narrativa",
+    "dificuldadePercebida": "muito alta"
+  },
+  {
+    "id": 4,
+    "nome": "Divinity: Original Sin - Enhanced Edition",
+    "categoria": "RPG / Turnos",
+    "preco": 54.9,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/373420/library_600x900.jpg",
+    "descricao": "Explore o mundo de Rivellon com um amigo em co-op local ou online. Combate por turnos profundo, puzzles criativos e uma narrativa cheia de escolhas morais que definem quem você é.",
+    "tags": [
+      "rpg",
+      "turnos",
+      "co-op",
+      "moral",
+      "puzzle"
+    ],
+    "sinopseExpandida": "envolve combate por turnos com uma abordagem profunda e uma atmosfera rica em escolhas morais que moldam sua jornada.",
+    "publicoAlvo": "jogadores que apreciam experiências de rpg com elementos de cooperação e complexidade moral",
+    "mecanicasPrincipais": [
+      "combate por turnos",
+      "co-op local e online",
+      "sistema de moralidade",
+      "puzzles criativos",
+      "mundo explorável"
+    ],
+    "estiloDeJogo": "jogo de rpg tático com elementos de cooperação",
+    "dificuldadePercebida": "muito alta"
+  },
+  {
+    "id": 5,
+    "nome": "Divinity: Original Sin 2 - Definitive Edition",
+    "categoria": "RPG / Turnos",
+    "preco": 234.1,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/435150/library_600x900.jpg",
+    "descricao": "Vencedor de múltiplos prêmios de jogo do ano. Escolha entre seis raças únicas, forme seu grupo e lute pelo direito de se tornar um deus em um mundo que teme a magia.",
+    "dlcs": [
+      {
+        "id": "dos2-divine",
+        "nome": "Divine Ascension",
+        "descricao": "Pacote de colecionador digital: crônicas do mundo de Rivellon, trilha sonora orquestral exclusiva com 35 faixas, guia de pintura e arte conceitual.",
+        "preco": 49.9,
+        "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/715950/header.jpg"
+      }
+    ],
+    "tags": [
+      "rpgturnos",
+      "magia",
+      "estrategia",
+      "interativo",
+      "mundoaberto"
+    ],
+    "sinopseExpandida": "divinity: original sin 2 oferece uma experiência de rpg com turnos estratégicos e uma atmosfera rica em narrativa, onde os jogadores podem influenciar o destino de um mundo mágico.",
+    "publicoAlvo": "jogadores que apreciam jogos de rpg com escolhas significativas e uma profunda exploração de mundo.",
+    "mecanicasPrincipais": [
+      "sistema de combate por turnos",
+      "sistema de diálogos que afetam o enredo",
+      "formação de grupos com habilidades únicas",
+      "interação profunda com o ambiente",
+      "sistema de magia com múltiplas escolas"
+    ],
+    "estiloDeJogo": "jogo de rpg tático com elementos de exploração e narrativa interativa",
+    "dificuldadePercebida": "variável por conteúdo"
+  },
+  {
+    "id": 6,
+    "nome": "The Elder Scrolls IV: Oblivion Remastered",
+    "categoria": "RPG / Mundo Aberto",
+    "preco": 264.9,
+    "imagem": "https://shared.steamstatic.com/store_item_assets/steam/apps/2623190/b52322f78cbdc7e6c267d873056abba7916f7ff3/library_600x900_2x.jpg?t=1753715747",
+    "descricao": "O RPG de mundo aberto que definiu uma geração, reconstruído com visuais deslumbrantes no Unreal Engine 5. Explore Cyrodiil como nunca antes, com a mesma liberdade irresistível do clássico de 2006.",
+    "tags": [
+      "rpg",
+      "mundoaberto",
+      "oblivion",
+      "unrealengine5",
+      "exploracao"
+    ],
+    "sinopseExpandida": "reconstruído com visuais deslumbrantes no unreal engine 5, explore cyrodiil com a liberdade irresistível do clássico de 2006.",
+    "publicoAlvo": "jogadores de rpg de mundo aberto que buscam uma experiência gráfica imersiva.",
+    "mecanicasPrincipais": [
+      "exploração livre",
+      "sistema de habilidades dinâmico",
+      "interação com NPCs",
+      "questões abertas",
+      "personalização de personagem"
+    ],
+    "estiloDeJogo": "jogo de rpg de mundo aberto com foco na exploração e liberdade de escolha",
+    "dificuldadePercebida": "variável por conteúdo"
+  },
+  {
+    "id": 7,
+    "nome": "The Elder Scrolls V: Skyrim",
+    "categoria": "RPG / Mundo Aberto",
+    "preco": 149,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/489830/library_600x900.jpg",
+    "descricao": "O Dovahkiin desperta em uma terra de vikings, dragões e magias ancestrais. Explore cavernas geladas, cidades imponentes e masmorras esquecidas no RPG de mundo aberto que definiu uma geração.",
+    "tags": [
+      "rpg, mundoaberto, exploração, combate, fantasia"
+    ],
+    "sinopseExpandida": "Explore um vasto mundo medieval com uma rica história, enfrente dragões e desvende mistérios em um jogo que combina combate dinâmico com uma narrativa profunda.",
+    "publicoAlvo": "Aventura para jogadores de RPG que buscam uma experiência imersiva e aberta.",
+    "mecanicasPrincipais": [
+      "Combate em tempo real com uma variedade de armas e feitiços",
+      "Missões principais e secundárias com uma narrativa rica e complexa",
+      "Sistema de leveling e habilidades personalizadas",
+      "Ambiente dinâmico e interativo",
+      "Exploração livre em um mundo vasto e detalhado"
+    ],
+    "estiloDeJogo": "RPG de ação em mundo aberto com elementos de fantasia",
+    "dificuldadePercebida": "variável por conteúdo"
+  },
+  {
+    "id": 8,
+    "nome": "Dragon Age: Origins",
+    "categoria": "RPG / Fantasia",
+    "preco": 74.99,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/47810/library_600x900.jpg",
+    "descricao": "A origem de uma das franquias mais amadas da BioWare. Escolha entre seis origens distintas e lidere a última ordem dos Caçadores de Darkspawn em uma guerra épica pela sobrevivência de Ferelden.",
+    "tags": [
+      "rpg",
+      "fantasia",
+      "guerra",
+      "caçadores",
+      "darkspawn"
+    ],
+    "sinopseExpandida": "Explore um mundo de fantasia com uma narrativa profunda e escolha entre diferentes origens para liderar os Caçadores de Darkspawn em uma épica batalha pela sobrevivência.",
+    "publicoAlvo": "jogadores que apreciam histórias ricas e escolhas impactantes em RPGs de fantasia",
+    "mecanicasPrincipais": [
+      "sistema de escolhas e consequências",
+      "combate em tempo real",
+      "desenvolvimento de personagens personalizado",
+      "exploração de um mundo vasto",
+      "interações sociais complexas"
+    ],
+    "estiloDeJogo": "RPG de ação com foco em narrativa e escolhas",
+    "dificuldadePercebida": "variável por conteúdo"
+  },
+  {
+    "id": 9,
+    "nome": "Dragon Age II",
+    "categoria": "RPG / Fantasia",
+    "preco": 74.99,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/1238040/library_600x900.jpg",
+    "descricao": "Você é Hawke, um refugiado que se torna lenda. Uma história mais íntima e pessoal que examina o custo do poder, a instabilidade política e o que significa defender aqueles que você ama.",
+    "tags": [
+      "rpg",
+      "fantasia",
+      "refugiado",
+      "poder",
+      "defesa"
+    ],
+    "sinopseExpandida": "Explore uma narrativa rica e profunda com uma vasta liberdade de escolhas que afetam o mundo e os personagens. A atmosfera é marcada por uma mistura de aventura épica e momentos íntimos.",
+    "publicoAlvo": "jogadores que apreciam histórias pessoais e complexas em mundos de fantasia",
+    "mecanicasPrincipais": [
+      "sistema de escolhas e consequências",
+      "sistema de combate em tempo real",
+      "desenvolvimento de personagens personalizado",
+      "interação com uma vasta rede de NPCs",
+      "exploração de uma cidade dinâmica"
+    ],
+    "estiloDeJogo": "RPG de ação com foco em narrativa e escolhas",
+    "dificuldadePercebida": "moderada"
+  },
+  {
+    "id": 10,
+    "nome": "Dragon Age: Inquisition",
+    "categoria": "RPG / Fantasia",
+    "preco": 209,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/1222690/library_600x900.jpg",
+    "descricao": "Assuma o papel do Inquisidor e comande um exército de heróis para fechar uma fissura que ameaça rasgar o mundo. Escolhas políticas, alianças e romances moldam o destino de Thedas.",
+    "dlcs": [
+      {
+        "id": "dai-hakkon",
+        "nome": "Jaws of Hakkon",
+        "descricao": "Descubra o destino do último Inquisidor e do poderoso dragão que ele caçava. Explore uma região selvagem habitada pelos Avvar, guerreiros que guardam segredos de uma fortaleza Tevinter.",
+        "preco": 29.9,
+        "imagem": "https://static.wikia.nocookie.net/dragonage/images/0/09/Official.jpg/revision/latest/scale-to-width-down/1000?cb=20150331012031"
+      },
+      {
+        "id": "dai-descent",
+        "nome": "The Descent",
+        "descricao": "Mergulhe nas profundezas subterrâneas dos Caminhos Profundos. Investigue uma série de terremotos misteriosos que ameaçam o mundo de Thedas a partir de baixo.",
+        "preco": 29.9,
+        "imagem": "https://static.wikia.nocookie.net/dragonage/images/4/47/Dragon_Age_The_Descent_Cover_Image.png/revision/latest/scale-to-width-down/1000?cb=20150812005023"
+      },
+      {
+        "id": "dai-trespasser",
+        "nome": "Trespasser",
+        "descricao": "O DLC final e narrativo de Inquisition. A Inquisição enfrenta um julgamento político que pode mudar tudo — e os fios desta história ligam diretamente aos eventos de The Veilguard.",
+        "preco": 29.9,
+        "imagem": "https://static.wikia.nocookie.net/dragonage/images/a/a2/Trespasser_Pic.PNG/revision/latest/scale-to-width-down/1000?cb=20200105000439"
+      }
+    ],
+    "tags": [
+      "rpg",
+      "fantasia",
+      "comando",
+      "aliancas",
+      "romances",
+      "decisao"
+    ],
+    "sinopseExpandida": "lidere um exército de heróis para fechar uma fissura que ameaça o mundo, com escolhas que moldam destinos e alianças que afetam o futuro de thedas.",
+    "publicoAlvo": "jogadores que gostam de jogos de rpg com foco em narrativa e escolhas impactantes.",
+    "mecanicasPrincipais": [
+      "comando de exército",
+      "escolha de alianças",
+      "romances interativos",
+      "decisões políticas",
+      "exploração de mundo"
+    ],
+    "estiloDeJogo": "jogo de rpg de ação com foco em narrativa e escolhas",
+    "dificuldadePercebida": "moderada"
+  },
+  {
+    "id": 11,
+    "nome": "Dragon Age: The Veilguard",
+    "categoria": "RPG / Fantasia",
+    "preco": 249,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/1845910/library_600x900.jpg",
+    "descricao": "O capítulo mais recente da saga. Reúna a Guarda do Véu e enfrente deuses élvicos despertados em uma aventura que une os fios da trilogia em um confronto de proporções mitológicas.",
+    "tags": [
+      "rpg",
+      "fantasia",
+      "aventura",
+      "deuses",
+      "mecânicas"
+    ],
+    "sinopseExpandida": "Explore um mundo mágico onde você lidera a Guarda do Véu em uma luta épica contra deuses élvicos despertos, combinando elementos de toda a trilogia em uma experiência de jogo imersiva.",
+    "publicoAlvo": "jogadores de RPG de fantasia que apreciam aventuras épicas e complexas",
+    "mecanicasPrincipais": [
+      "combate tático em tempo real",
+      "sistema de habilidades variadas",
+      "interações com personagens profundos",
+      "decisões que afetam o mundo",
+      "elementos de estratégia"
+    ],
+    "estiloDeJogo": "RPG de fantasia com foco em narrativa e combate estratégico",
+    "dificuldadePercebida": "muito alta"
+  },
+  {
+    "id": 12,
+    "nome": "Pathfinder: Wrath of the Righteous",
+    "categoria": "RPG / cRPG",
+    "preco": 99.9,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/1184370/library_600x900.jpg",
+    "descricao": "Lidere uma cruzada sagrada contra uma invasão demoníaca em um RPG com profundidade de sistema de regras inigualável. Escolha entre mais de 25 classes e torne-se uma lenda.",
+    "dlcs": [
+      {
+        "id": "pfwr-sp1",
+        "nome": "Season Pass",
+        "descricao": "Acesso às três primeiras expansões da campanha: Through the Ashes, Inevitable Excess e The Last Sarkorians — novas histórias, companheiros e desafios que ampliam a cruzada.",
+        "preco": 99.9,
+        "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/1694801/header.jpg"
+      },
+      {
+        "id": "pfwr-sp2",
+        "nome": "Season Pass 2",
+        "descricao": "A segunda temporada de expansões: Lord of Nothing e aventuras adicionais que aprofundam a mitologia de Golarion com novos caminhos míticos e finais inéditos.",
+        "preco": 99.9,
+        "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/2145870/header.jpg"
+      }
+    ],
+    "tags": [
+      "rpg",
+      "cruzada",
+      "demonio",
+      "classes",
+      "mecânicas"
+    ],
+    "sinopseExpandida": "Explore um mundo devastado por uma invasão demoníaca e lute contra as forças do mal com uma vasta gama de habilidades e classes. Enfrente desafios épicos e construa uma história lendária.",
+    "publicoAlvo": "jogadores que apreciam sistemas de regras detalhados e narrativas profundas em RPGs",
+    "mecanicasPrincipais": [
+      "escolha entre mais de 25 classes",
+      "sistema de regras complexo",
+      "combate tático em tempo real",
+      "desenvolvimento de habilidades personalizado",
+      "interações sociais ricas"
+    ],
+    "estiloDeJogo": "RPG de mesa com simulação de estratégia e combate",
+    "dificuldadePercebida": "alta"
+  },
+  {
+    "id": 13,
+    "nome": "Pillars of Eternity II: Deadfire",
+    "categoria": "RPG / cRPG",
+    "preco": 74.9,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/560130/library_600x900.jpg",
+    "descricao": "Persiga um deus fugitivo pelos mares do arquipélago Deadfire em um RPG isométrico com narrativa de tirar o fôlego, combate em tempo real com pausa e um sistema de reputação reativo.",
+    "tags": [
+      "crpg",
+      "isometrico",
+      "marinha",
+      "narrativa",
+      "turnos",
+      "reputacao"
+    ],
+    "sinopseExpandida": "CRPG isométrico com cenário de piratas e deuses, sistema de reputação com facções e combate com pausa.",
+    "publicoAlvo": "Fãs de CRPG isométrico e narrativas de aventura marítima",
+    "mecanicasPrincipais": [
+      "combate em tempo real com pausa",
+      "gestão de reputação",
+      "exploração naval"
+    ],
+    "estiloDeJogo": "CRPG isométrico narrativo",
+    "dificuldadePercebida": "moderada a alta"
+  },
+  {
+    "id": 14,
+    "nome": "Tyranny",
+    "categoria": "RPG / cRPG",
+    "preco": 59.9,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/362960/library_600x900.jpg",
+    "descricao": "E se o mal já tivesse vencido? Você é um funcionário do senhor das trevas Kyros e deve aplicar sua vontade em um mundo conquistado. Suas escolhas determinam quem sobrevive — e quem não.",
+    "tags": [
+      "rpg",
+      "cRPG",
+      "decisões",
+      "moralidade",
+      "fantasia"
+    ],
+    "sinopseExpandida": "Explore um mundo sombrio onde suas escolhas éticas moldam o destino dos habitantes, enfrentando desafios que testam sua lealdade ao senhor das trevas e sua própria moralidade.",
+    "publicoAlvo": "jogadores que apreciam narrativas complexas e escolhas éticas em um cenário de fantasia sombria",
+    "mecanicasPrincipais": [
+      "sistema de moralidade que influencia as escolhas e consequências",
+      "combate baseado em habilidades e estratégia",
+      "interação profunda com NPCs que reagem às suas decisões",
+      "desenvolvimento de personagens com diferentes habilidades e traços",
+      "mundo aberto com exploração e descoberta"
+    ],
+    "estiloDeJogo": "RPG de ação com foco em narrativa e moralidade",
+    "dificuldadePercebida": "muito alta"
+  },
+  {
+    "id": 15,
+    "nome": "Dark Souls Remastered",
+    "categoria": "RPG / Souls-like",
+    "preco": 154.9,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/570940/library_600x900.jpg",
+    "descricao": "O clássico que redefiniu o gênero. Explore Lordran em alta definição a 60fps, enfrente chefes brutais e desvende uma das narrativas mais densas e misteriosas já construídas em um RPG de ação.",
+    "tags": [
+      "rpg",
+      "soulslike",
+      "darkfantasy",
+      "atmosferasombria",
+      "mecanicascomplexas"
+    ],
+    "sinopseExpandida": "enfrente inimigos desafiadores e explore um mundo desolado em busca de mistérios, com uma atmosfera que envolve e desafia a cada passo.",
+    "publicoAlvo": "jogadores que apreciam desafios e narrativas profundas",
+    "mecanicasPrincipais": [
+      "luta precisa com armas",
+      "sistêmico de saúde e stamina",
+      "interações com NPCs complexas",
+      "exploração de ambientes detalhados",
+      "sistema de ascensão"
+    ],
+    "estiloDeJogo": "jogo de ação com elementos de RPG",
+    "dificuldadePercebida": "muito alta"
+  },
+  {
+    "id": 16,
+    "nome": "Dark Souls II: Scholar of the First Sin",
+    "categoria": "RPG / Souls-like",
+    "preco": 129.9,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/335300/library_600x900.jpg",
+    "descricao": "A edição definitiva do segundo capítulo da saga. Inimigos reposicionados, novos encontros e um enredo expandido transformam esta versão em uma experiência renovada para veteranos e iniciantes.",
+    "tags": [
+      "rpg",
+      "soulslike",
+      "darkfantasy",
+      "dificuldadealta",
+      "exploracao"
+    ],
+    "sinopseExpandida": "dark souls ii: scholar of the first sin oferece uma experiência desafiadora com uma atmosfera sombria e uma narrativa complexa, onde a morte é frequente e a reposição de inimigos adiciona uma nova camada de estratégia.",
+    "publicoAlvo": "jogadores que apreciam desafios e narrativas profundas em jogos de ação rpg",
+    "mecanicasPrincipais": [
+      "luta estratégica",
+      "sistêma de almas",
+      "exploração de mundos sombrios",
+      "inimigos variados",
+      "dificuldade crescente"
+    ],
+    "estiloDeJogo": "jogo de ação rpg com elementos de desafio e exploração",
+    "dificuldadePercebida": "muito alta"
+  },
+  {
+    "id": 17,
+    "nome": "Dark Souls III",
+    "categoria": "RPG / Souls-like",
+    "preco": 229.9,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/374320/library_600x900.jpg",
+    "descricao": "O capítulo final da trilogia. Combate mais fluido, chefes espetaculares e uma direção de arte deslumbrante culminam no adeus mais grandioso que o gênero já recebeu.",
+    "dlcs": [
+      {
+        "id": "ds3-ariandel",
+        "nome": "Ashes of Ariandel",
+        "descricao": "Explore um mundo pintado corrompido por uma praga e descubra os segredos que seus habitantes escondem. Inclui novo mapa, chefes, armas, armaduras e o modo PvP arena.",
+        "preco": 82.9,
+        "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/506970/header.jpg"
+      },
+      {
+        "id": "ds3-ringed",
+        "nome": "The Ringed City",
+        "descricao": "A expansão final de Dark Souls III. Viaje até o fim do mundo e descubra a Cidade Encantada, lar dos primeiros humanos — com os chefes mais brutais e épicos de toda a trilogia.",
+        "preco": 82.9,
+        "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/506971/header.jpg"
+      }
+    ],
+    "tags": [
+      "rpg",
+      "soulslike",
+      "combatefluo",
+      "chefes",
+      "direcaoarte"
+    ],
+    "sinopseExpandida": "dark souls iii oferece combates desafiadores com uma fluidez aprimorada e uma atmosfera sombria e misteriosa, culminando em uma experiência de jogo intensa e envolvente.",
+    "publicoAlvo": "jogadores que apreciam desafios e narrativas profundas em jogos de RPG.",
+    "mecanicasPrincipais": [
+      "combates desafiadores e estratégicos",
+      "mundos interconectados",
+      "sistema de almas",
+      "chefes épicos",
+      "exploração profunda"
+    ],
+    "estiloDeJogo": "jogo de ação com elementos de RPG e desafios mortais",
+    "dificuldadePercebida": "muito alta"
+  },
+  {
+    "id": 18,
+    "nome": "Elden Ring",
+    "categoria": "RPG / Souls-like",
+    "preco": 274.5,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/1245620/library_600x900.jpg",
+    "descricao": "Uma colaboração entre Hidetaka Miyazaki e George R. R. Martin. Explore as Terras Intermédias em um vasto mundo aberto repleto de reinos, dungeons, chefes lendários e uma mitologia profunda.",
+    "dlcs": [
+      {
+        "id": "er-sote",
+        "nome": "Shadow of the Erdtree",
+        "descricao": "A expansão premiada como melhor DLC do The Game Awards 2024. Explore a Terra das Sombras, um reino oculto de beleza e terror, com dezenas de novas masmorras, chefes, armas e magias.",
+        "preco": 182.9,
+        "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/2778580/header.jpg"
+      }
+    ],
+    "tags": [
+      "rpg",
+      "souls-like",
+      "mundoaberto",
+      "dungeoncrawling",
+      "mitologia"
+    ],
+    "sinopseExpandida": "descubra um mundo vasto e cheio de perigos, onde cada passo pode ser o último. enfrente chefes lendários e mergulhe em uma mitologia profunda.",
+    "publicoAlvo": "jogadores que apreciam desafios e narrativas ricas em RPG.",
+    "mecanicasPrincipais": [
+      "luta intensa",
+      "exploração de dungeons",
+      "sistemadeconquistas",
+      "interaçãocomaambiente",
+      "sistemadecombinação"
+    ],
+    "estiloDeJogo": "jogo de ação com elementos de RPG",
+    "dificuldadePercebida": "muito alta"
+  },
+  {
+    "id": 20,
+    "nome": "Avowed",
+    "categoria": "RPG / Fantasia",
+    "preco": 249,
+    "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/2457220/library_600x900.jpg",
+    "descricao": "Um RPG de ação em primeira pessoa ambientado no mundo de Eora, da Obsidian Entertainment. Explore as enigmáticas Terras Vivas, forje alianças, revele conspirações e empunhe magia e aço para moldar o destino de uma terra em turbulência.",
+    "dlcs": [
+      {
+        "id": "avowed-premium",
+        "nome": "Premium Upgrade",
+        "descricao": "Pacote cosmético premium: 2 conjuntos de skins exclusivas para os companheiros (coleções Obsidian e Eora), acesso antecipado de 5 dias, artbook digital e trilha sonora original.",
+        "preco": 99.9,
+        "imagem": "https://cdn.akamai.steamstatic.com/steam/apps/3281800/header.jpg"
+      }
+    ],
+    "tags": [
+      "rpg",
+      "ação",
+      "fantasia",
+      "mundoaberto",
+      "aliancas"
+    ],
+    "sinopseExpandida": "aventure-se em um mundo de fantasia repleto de mistérios e conspirações, onde você deve usar sua habilidade com armas e magia para proteger e moldar o destino de uma terra em conflito.",
+    "publicoAlvo": "jogadores que gostam de RPGs de ação em mundos fantásticos e complexos.",
+    "mecanicasPrincipais": [
+      "exploração de terras vivas",
+      "forjamento de alianças",
+      "combate com magia e armas",
+      "revelação de conspirações",
+      "decisões que moldam o destino"
+    ],
+    "estiloDeJogo": "RPG de ação em primeira pessoa com elementos de exploração e narrativa profunda",
+    "dificuldadePercebida": "variável por conteúdo"
+  },
+  {
+    "id": 19,
+    "nome": "World of Warcraft",
+    "categoria": "MMORPG / Assinatura",
+    "tipo": "assinatura",
+    "imagem": "https://wow.zamimg.com/uploads/screenshots/normal/479997.jpg",
+    "descricao": "O MMORPG que definiu um gênero. Explore o vasto mundo de Azeroth com milhões de jogadores, enfrente masmorras épicas, guerras entre facções e expansões que adicionam continentes inteiros ao jogo.",
+    "planos": [
+      {
+        "id": "wow-1m",
+        "label": "1 mês",
+        "duracao": "30 dias",
+        "preco": 54.9
+      },
+      {
+        "id": "wow-3m",
+        "label": "3 meses",
+        "duracao": "90 dias",
+        "preco": 153.71,
+        "desconto": "6% de desconto"
+      },
+      {
+        "id": "wow-6m",
+        "label": "6 meses",
+        "duracao": "180 dias",
+        "preco": 285.45,
+        "desconto": "13% de desconto"
+      },
+      {
+        "id": "wow-12m",
+        "label": "12 meses",
+        "duracao": "365 dias",
+        "preco": 570.9,
+        "desconto": "13% de desconto"
+      }
+    ],
+    "tags": [
+      "rpg",
+      "mundoaberto",
+      "exploracao",
+      "masmorras",
+      "guerradefaccaoes"
+    ],
+    "sinopseExpandida": "world of warcraft é um jogo que oferece uma vasta exploração do mundo de azeroth, com uma atmosfera imersiva e mecânicas complexas que permitem a construção de personagens e a participação em grandes guerras entre facções.",
+    "publicoAlvo": "jogadores que buscam uma experiência de rpg em um mundo vasto e interativo.",
+    "mecanicasPrincipais": [
+      "criação de personagens customizáveis",
+      "exploração de vastos ambientes",
+      "combate em masmorras e guerras entre facções",
+      "expansões que adicionam novos conteúdos",
+      "sistema de guildas e comércio"
+    ],
+    "estiloDeJogo": "jogo de rpg massivo online com foco em exploração e construção de personagens",
+    "dificuldadePercebida": "variável por conteúdo"
+  }
 ]
