@@ -1563,17 +1563,104 @@
         banner.innerHTML = `
             <div class="dungeon-banner-grid">
                 <div class="dungeon-banner-chest" aria-hidden="true">
-                    <svg viewBox="0 0 120 105" width="96" height="84">
-                        <circle cx="60" cy="54" r="44" fill="rgba(255, 158, 44, 0.16)" />
-                        <rect x="20" y="50" width="80" height="40" rx="6" fill="#4a2c18" stroke="#140e0a" stroke-width="4"/>
-                        <path d="M18 50 Q60 16 102 50 Z" fill="#633b20" stroke="#140e0a" stroke-width="4"/>
-                        <circle cx="42" cy="48" r="8" fill="#f5b942" stroke="#b37b16" stroke-width="2"/>
-                        <circle cx="60" cy="44" r="10" fill="#ffd269" stroke="#b37b16" stroke-width="2"/>
-                        <circle cx="78" cy="48" r="8" fill="#f5b942" stroke="#b37b16" stroke-width="2"/>
-                        <polygon points="60,37 67,44 60,51 53,44" fill="#32bcad" />
-                        <rect x="18" y="48" width="84" height="7" fill="#3b3f46"/>
-                        <rect x="52" y="45" width="16" height="18" rx="3" fill="#ff9e2c" stroke="#140e0a" stroke-width="2"/>
-                        <circle cx="60" cy="53" r="2.5" fill="#140e0a"/>
+                    <!-- Baú medieval detalhado: madeira escura, ferragem dourada, moedas e brilho interno -->
+                    <svg viewBox="0 0 140 130" width="112" height="104" xmlns="http://www.w3.org/2000/svg">
+                        <defs>
+                            <radialGradient id="glowBau" cx="50%" cy="60%" r="50%">
+                                <stop offset="0%" stop-color="#ffe066" stop-opacity="0.45"/>
+                                <stop offset="60%" stop-color="#ff9e2c" stop-opacity="0.18"/>
+                                <stop offset="100%" stop-color="#ff9e2c" stop-opacity="0"/>
+                            </radialGradient>
+                            <linearGradient id="tampaGrad" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stop-color="#7a4a22"/>
+                                <stop offset="100%" stop-color="#3d1f0a"/>
+                            </linearGradient>
+                            <linearGradient id="corpoGrad" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stop-color="#5c3015"/>
+                                <stop offset="100%" stop-color="#2a1005"/>
+                            </linearGradient>
+                            <linearGradient id="ouroGrad" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0%" stop-color="#ffe57a"/>
+                                <stop offset="50%" stop-color="#c8860a"/>
+                                <stop offset="100%" stop-color="#ffe57a"/>
+                            </linearGradient>
+                            <filter id="brilhoInterno">
+                                <feGaussianBlur stdDeviation="2.5" result="blur"/>
+                                <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+                            </filter>
+                        </defs>
+
+                        <!-- Halo de brilho dourado atrás do baú -->
+                        <ellipse cx="70" cy="90" rx="52" ry="20" fill="url(#glowBau)"/>
+
+                        <!-- Sombra do baú no chão -->
+                        <ellipse cx="70" cy="118" rx="44" ry="8" fill="rgba(0,0,0,0.5)"/>
+
+                        <!-- ─── CORPO DO BAÚ ─── -->
+                        <rect x="16" y="68" width="108" height="46" rx="5" fill="url(#corpoGrad)" stroke="#140a04" stroke-width="3"/>
+
+                        <!-- Tábuas horizontais do corpo -->
+                        <line x1="16" y1="83" x2="124" y2="83" stroke="#1e0d04" stroke-width="1.5" opacity="0.7"/>
+                        <line x1="16" y1="98" x2="124" y2="98" stroke="#1e0d04" stroke-width="1.5" opacity="0.7"/>
+                        <!-- Realce de tábua (grão da madeira) -->
+                        <rect x="16" y="68" width="108" height="6" rx="2" fill="rgba(255,255,255,0.05)"/>
+
+                        <!-- ─── TAMPA ARQUEADA ─── -->
+                        <path d="M14 70 Q70 30 126 70 L126 72 Q70 34 14 72 Z" fill="url(#tampaGrad)" stroke="#140a04" stroke-width="3"/>
+                        <!-- Realce da aresta da tampa -->
+                        <path d="M16 70 Q70 32 124 70" fill="none" stroke="rgba(255,200,80,0.18)" stroke-width="2"/>
+
+                        <!-- Tábuas da tampa -->
+                        <path d="M38 60 Q70 36 102 60" fill="none" stroke="#1e0d04" stroke-width="1.2" opacity="0.6"/>
+                        <path d="M24 66 Q70 32 116 66" fill="none" stroke="#1e0d04" stroke-width="1.2" opacity="0.5"/>
+
+                        <!-- ─── BANDA DE FERRO CENTRAL (horizontal) ─── -->
+                        <rect x="16" y="68" width="108" height="7" fill="url(#ouroGrad)" stroke="#8a5c00" stroke-width="1.5" opacity="0.9"/>
+                        <!-- Parafusos decorativos na banda -->
+                        <circle cx="30" cy="71.5" r="3" fill="#b8820a" stroke="#5a3800" stroke-width="1"/>
+                        <circle cx="110" cy="71.5" r="3" fill="#b8820a" stroke="#5a3800" stroke-width="1"/>
+                        <circle cx="70" cy="71.5" r="3.5" fill="#ffe07a" stroke="#8a5c00" stroke-width="1.2"/>
+
+                        <!-- ─── DOBRADIÇAS (canto esquerdo e direito) ─── -->
+                        <rect x="14" y="66" width="14" height="10" rx="2" fill="url(#ouroGrad)" stroke="#8a5c00" stroke-width="1.2"/>
+                        <rect x="112" y="66" width="14" height="10" rx="2" fill="url(#ouroGrad)" stroke="#8a5c00" stroke-width="1.2"/>
+                        <circle cx="21" cy="71" r="2.5" fill="#c8980a" stroke="#5a3800" stroke-width="1"/>
+                        <circle cx="119" cy="71" r="2.5" fill="#c8980a" stroke="#5a3800" stroke-width="1"/>
+
+                        <!-- ─── BANDA VERTICAL (centro do corpo) ─── -->
+                        <rect x="62" y="71" width="16" height="43" fill="url(#ouroGrad)" stroke="#8a5c00" stroke-width="1.5" opacity="0.85"/>
+
+                        <!-- ─── FECHADURA ─── -->
+                        <rect x="58" y="82" width="24" height="20" rx="4" fill="#c8980a" stroke="#5a3800" stroke-width="2"/>
+                        <rect x="62" y="86" width="16" height="12" rx="2" fill="#1a0d04" stroke="#8a5c00" stroke-width="1.5"/>
+                        <!-- Buraco de fechadura -->
+                        <circle cx="70" cy="90" r="3.5" fill="#ffe07a"/>
+                        <rect x="68.5" y="90" width="3" height="5" rx="1" fill="#ffe07a"/>
+                        <!-- Reflexo na fechadura -->
+                        <circle cx="68.5" cy="88.5" r="1" fill="rgba(255,255,255,0.6)"/>
+
+                        <!-- ─── ARGOLAS LATERAIS ─── -->
+                        <circle cx="28" cy="90" r="6" fill="none" stroke="url(#ouroGrad)" stroke-width="3"/>
+                        <circle cx="112" cy="90" r="6" fill="none" stroke="url(#ouroGrad)" stroke-width="3"/>
+                        <!-- Parafuso de fixação das argolas -->
+                        <circle cx="28" cy="90" r="2" fill="#b8820a" stroke="#5a3800" stroke-width="1"/>
+                        <circle cx="112" cy="90" r="2" fill="#b8820a" stroke="#5a3800" stroke-width="1"/>
+
+                        <!-- ─── MOEDAS SAINDO DO BAÚ (brilho entreabert) ─── -->
+                        <ellipse cx="52" cy="69" rx="7" ry="4" fill="#ffe07a" stroke="#b8820a" stroke-width="1.2" opacity="0.9"/>
+                        <ellipse cx="70" cy="66" rx="8" ry="4.5" fill="#ffd24c" stroke="#c8900a" stroke-width="1.5"/>
+                        <ellipse cx="88" cy="69" rx="7" ry="4" fill="#ffe07a" stroke="#b8820a" stroke-width="1.2" opacity="0.9"/>
+                        <!-- Brilho interno entreabert (linha de luz) -->
+                        <path d="M42 69 Q70 56 98 69" fill="none" stroke="rgba(255,240,120,0.35)" stroke-width="6" stroke-linecap="round" filter="url(#brilhoInterno)"/>
+
+                        <!-- ─── PÉS DO BAÚ ─── -->
+                        <rect x="22" y="111" width="14" height="6" rx="2" fill="#3d1f0a" stroke="#8a5c00" stroke-width="1.5"/>
+                        <rect x="104" y="111" width="14" height="6" rx="2" fill="#3d1f0a" stroke="#8a5c00" stroke-width="1.5"/>
+                        <!-- Tachinhas douradas nos pés -->
+                        <circle cx="27" cy="114" r="2" fill="#c8980a"/>
+                        <circle cx="34" cy="114" r="2" fill="#c8980a"/>
+                        <circle cx="106" cy="114" r="2" fill="#c8980a"/>
+                        <circle cx="115" cy="114" r="2" fill="#c8980a"/>
                     </svg>
                 </div>
 

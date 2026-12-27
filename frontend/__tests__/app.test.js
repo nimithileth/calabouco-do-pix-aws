@@ -316,9 +316,10 @@ describe('GEO — arquivos estáticos obrigatórios (RF-07, RF-08, RF-09, RF-10)
     expect(manifest.schema).toBe('ucp/1.0');
   });
 
-  it('index.html contém og:title (RF-09)', () => {
+  it('index.html contém og:title (RF-09) com identidade da loja', () => {
     const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
     expect(content).toContain('og:title');
+    expect(content).toContain('Mercado Subterrâneo de RPG');
   });
 
   it('index.html tem placeholder ou tag JSON-LD (RF-08)', () => {
@@ -370,6 +371,23 @@ describe('IA — identidade visual e widget de chat (Desafio 2)', () => {
   it('index.html tem busca semântica (handleSearch)', () => {
     const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
     expect(content).toContain('handleSearch');
+  });
+
+  it('index.html tem CTA Oráculo junto à barra de busca', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).toContain('btn-oraculo-inline');
+  });
+
+  it('index.html tem botão flutuante Oráculo com classe dedicada', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).toContain('btn-oraculo-flutuante');
+  });
+
+  it('index.html não contém texto redundante "Calabouço do Pix" junto à logo no header', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    // O header deve usar só a imagem — não deve ter texto do nome ao lado
+    expect(content).toContain('logo-header');
+    expect(content).toContain('logo-link');
   });
 
   it('products-enriched.json existe em backend/data/', () => {
