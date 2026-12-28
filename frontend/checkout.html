@@ -254,6 +254,17 @@
                 return;
             }
 
+            // Trava contra duplo envio, inclusive após reload rápido: a flag sobrevive ao
+            // reload na mesma aba. Expira em 30s (o API Gateway encerra a requisição em 29s)
+            // para não travar o checkout se o reload interromper a requisição antes da resposta.
+            const CHAVE_CHECKOUT = 'checkoutEmAndamento';
+            const inicioAnterior = Number(sessionStorage.getItem(CHAVE_CHECKOUT));
+            if (inicioAnterior && Date.now() - inicioAnterior < 30000) {
+                alert('Já existe um pedido sendo processado. Aguarde alguns segundos antes de tentar de novo.');
+                return;
+            }
+            sessionStorage.setItem(CHAVE_CHECKOUT, String(Date.now()));
+
             const btnConfirmar = document.getElementById('btn-confirmar');
             btnConfirmar.disabled = true;
             btnConfirmar.textContent = 'Processando na AWS...';
@@ -278,6 +289,7 @@
                     }),
                 });
 
+                sessionStorage.removeItem(CHAVE_CHECKOUT);
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.message || 'Erro ao enviar pedido.');
 
@@ -292,6 +304,7 @@
                     window.location.href = 'index.html';
                 }, 3500);
             } catch (err) {
+                sessionStorage.removeItem(CHAVE_CHECKOUT);
                 alert('Falha ao finalizar pedido: ' + err.message);
                 btnConfirmar.disabled = false;
                 btnConfirmar.textContent = metodoPix ? 'Confirmar Pagamento via PIX' : 'Confirmar Pagamento';

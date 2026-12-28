@@ -153,6 +153,9 @@ export class InfraStack extends cdk.Stack {
       runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'processOrder.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
+      // Precisa ficar abaixo do visibilityTimeout da fila (30s) para a mensagem não
+      // voltar a ficar visível enquanto ainda está sendo processada.
+      timeout: cdk.Duration.seconds(29),
       environment: { ORDERS_TABLE: ordersTable.tableName },
     });
     ordersTable.grantReadWriteData(processOrderFn);

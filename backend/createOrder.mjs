@@ -105,6 +105,17 @@ function precificarItem(produto, ref) {
 
 export const handler = async (event) => {
     try {
+        // O e-mail vem só do JWT validado pelo API Gateway. Sem ele, o pedido não tem dono:
+        // 401, sem fallback para um e-mail genérico (mesmo comportamento do getOrders).
+        const userEmail = event.requestContext?.authorizer?.jwt?.claims?.email;
+        if (!userEmail) {
+            return {
+                statusCode: 401,
+                headers: { "Content-Type": "application/json; charset=utf-8" },
+                body: JSON.stringify({ message: "Token inválido ou ausente." }),
+            };
+        }
+
         // JSON inválido (ou corpo que não é um objeto, como "null" ou um array) é erro do
         // cliente: 400, e não 500 do catch geral.
         let body;
@@ -208,7 +219,6 @@ export const handler = async (event) => {
             : 0;
         const totalFinal = Number((totalBruto - desconto).toFixed(2));
 
-        const userEmail = event.requestContext?.authorizer?.jwt?.claims?.email || "cliente@anonimo.com";
         const orderId = crypto.randomUUID();
         const createdAt = new Date().toISOString();
 

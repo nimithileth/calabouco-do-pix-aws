@@ -280,7 +280,7 @@ calabouco-do-pix-aws/
 ├── infra/                      # IaC AWS CDK (TypeScript)
 │   ├── bin/infra.ts
 │   ├── lib/infra-stack.ts      # IAM Bedrock por ARN, throttling, PITR, timeouts
-│   ├── test/infra.test.ts      # 61 testes
+│   ├── test/infra.test.ts      # 62 testes
 │   └── package.json
 ├── scripts/                    # Scripts offline/batch
 │   ├── enrich-catalog.mjs      # Enriquece catálogo com Bedrock Nova Micro
@@ -325,7 +325,7 @@ node seed.mjs
 
 ## 🧪 Testes automatizados
 
-354 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
+372 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
 
 ### Pré-requisito (primeira vez)
 
@@ -336,29 +336,29 @@ cd ../frontend/__tests__ && npm install
 cd ../../scripts && npm install
 ```
 
-### Infra CDK (`infra/`) — 61 testes
+### Infra CDK (`infra/`) — 62 testes
 
 ```bash
 cd infra
 node node_modules/jest/bin/jest.js --no-coverage --forceExit
 ```
 
-Valida: DynamoDB (tabelas, GSI, PITR), SQS+DLQ, EventBridge, Cognito (trigger + `ALLOW_AUTO_CONFIRM`), 7 Lambdas (handlers, envs, timeout `createOrder`), 8 rotas API, stage `$default` com throttling, S3, CloudFront, ResponseHeadersPolicy, IAM Bedrock restrito por ARN, 6 alarmes, Budget, Outputs.
+Valida: DynamoDB (tabelas, GSI, PITR), SQS+DLQ, EventBridge, Cognito (trigger + `ALLOW_AUTO_CONFIRM`), 7 Lambdas (handlers, envs, timeout de `createOrder` e de `processOrder` abaixo do visibilityTimeout da fila), 8 rotas API, stage `$default` com throttling, S3, CloudFront, ResponseHeadersPolicy, IAM Bedrock restrito por ARN, 6 alarmes, Budget, Outputs.
 
-### Backend (`backend/`) — 161 testes
+### Backend (`backend/`) — 163 testes
 
 ```bash
 cd backend
 node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --forceExit
 ```
 
-Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (server-side pricing, sanitização de quantidade, limite de 50 itens, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo, body inválido → 400, log sem objeto do SDK), processOrder (SQS + idempotência + batch multi-record + uma chave por unidade), getOrders (JWT + 403 + log sanitizado), getProducts, semanticSearch (cosseno + fallback), chatRag (RAG + anti-alucinação + mismatch id/nome + empate e limite de preço + validação do histórico), catalogData (embeddings × `products.json`, `planos` do WoW), `Content-Type` com `charset=utf-8` nos handlers.
+Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (401 sem e-mail no JWT, server-side pricing, sanitização de quantidade, limite de 50 itens, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo, body inválido → 400, log sem objeto do SDK), processOrder (SQS + idempotência + batch multi-record + uma chave por unidade), getOrders (JWT + 403 + log sanitizado), getProducts, semanticSearch (cosseno + fallback), chatRag (RAG + anti-alucinação + mismatch id/nome + empate e limite de preço + validação do histórico), catalogData (embeddings × `products.json`, `planos` do WoW), `Content-Type` com `charset=utf-8` nos handlers.
 
-### Frontend (`frontend/__tests__/`) — 132 testes
+### Frontend (`frontend/__tests__/`) — 147 testes
 
 ```bash
 cd frontend/__tests__
 node node_modules/jest/bin/jest.js --no-coverage --forceExit
 ```
 
-Cobre: auth.js (8 erros Cognito + login/logout), app.js real em jsdom (total e rótulo por quantidade, deduplicação de DLC/assinatura) + checkout (agrupamento e payload `montarItemPedido` com `dlcId`/`planoId`) + guarda de sessão do perfil, `paginas-reais.test.js` (scripts e páginas reais em jsdom: destino do redirect do login, mapeamento da busca para o catálogo, carrinho sem cupom, `auth.js` com token válido/expirado/malformado, carrinho preservado na expiração e limpo sem token, fallback "Sem nota"), `renderMarkdownSafe` (negrito, itálico, links Markdown com `rel="noopener noreferrer"`, URL solta → "Ver página do jogo", escape XSS, bloqueio de `javascript:`), GEO (robots.txt, sitemap, llms.txt, JSON-LD, og:image) e identidade visual (logo, widget de chat).
+Cobre: auth.js (8 erros Cognito + login/logout), app.js real em jsdom (total e rótulo por quantidade, deduplicação de DLC/assinatura, remoção que decrementa a quantidade) + checkout (agrupamento, payload `montarItemPedido` com `dlcId`/`planoId` e trava de duplo envio `checkoutEmAndamento` no `sessionStorage`) + guarda de sessão do perfil, `paginas-reais.test.js` (scripts e páginas reais em jsdom: destino do redirect do login, mapeamento da busca para o catálogo, carrinho sem cupom e com um objeto por item ao usar `+`/`-`, e-mail do header renderizado como texto (sem XSS), `auth.js` com token válido/expirado/malformado, carrinho preservado na expiração e limpo sem token, fallback "Sem nota"), `renderMarkdownSafe` (negrito, itálico, links Markdown com `rel="noopener noreferrer"`, URL solta → "Ver página do jogo", escape XSS, bloqueio de `javascript:`), GEO (robots.txt, sitemap, llms.txt, JSON-LD, og:image) e identidade visual (logo, widget de chat).

@@ -59,9 +59,16 @@ function adicionarAoCarrinho(idProduto, carrinho, produtosGlobais, auth, localSt
   return true;
 }
 
+// Espelha frontend/app.js: linha com quantidade > 1 perde uma unidade; só sai ao chegar em 1.
 function removerDoCarrinho(index, carrinho, auth, localStorage) {
   if (!auth.obterUsuarioLogado()) return false;
-  carrinho.splice(index, 1);
+  const item = carrinho[index];
+  if (!item) return false;
+  if ((item.quantidade || 1) > 1) {
+    item.quantidade -= 1;
+  } else {
+    carrinho.splice(index, 1);
+  }
   persistirCarrinhoAtivo(carrinho, auth, localStorage);
   return true;
 }
@@ -154,6 +161,33 @@ describe('removerDoCarrinho', () => {
     const result = removerDoCarrinho(0, carrinho, { obterUsuarioLogado }, localStorage);
     expect(result).toBe(false);
     expect(carrinho).toHaveLength(3);
+  });
+
+  it('decrementa a quantidade de uma linha agrupada em vez de remover a linha inteira', () => {
+    const { obterUsuarioLogado, localStorage } = makeAuthEnv(true);
+    const carrinho = [{ ...PRODUTOS[0], quantidade: 3 }, { ...PRODUTOS[1] }];
+    removerDoCarrinho(0, carrinho, { obterUsuarioLogado }, localStorage);
+    expect(carrinho).toHaveLength(2);
+    expect(carrinho[0].quantidade).toBe(2);
+    expect(JSON.parse(localStorage.getItem('carrinhoCompras'))[0].quantidade).toBe(2);
+  });
+
+  it('remove a linha quando a quantidade chega a 1', () => {
+    const { obterUsuarioLogado, localStorage } = makeAuthEnv(true);
+    const carrinho = [{ ...PRODUTOS[0], quantidade: 2 }];
+    removerDoCarrinho(0, carrinho, { obterUsuarioLogado }, localStorage);
+    expect(carrinho[0].quantidade).toBe(1);
+    removerDoCarrinho(0, carrinho, { obterUsuarioLogado }, localStorage);
+    expect(carrinho).toHaveLength(0);
+  });
+
+  it('o código de produção de app.js decrementa antes de remover', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const corpo = src.slice(src.indexOf('function removerDoCarrinho'), src.indexOf('function abrirCarrinho'));
+    expect(corpo).toMatch(/\(item\.quantidade \|\| 1\) > 1/);
+    expect(corpo).toMatch(/item\.quantidade -= 1/);
   });
 });
 
@@ -601,6 +635,92 @@ describe('app.js — item de DLC no carrinho guarda produtoId e dlcId', () => {
       dlcId: 'bg3-deluxe',
       tipo: 'dlc',
     });
+  });
+});
+
+describe('checkout.html — finalizarCompra trava duplo envio com sessionStorage', () => {
+  const html = readFileSync(join(FRONTEND_DIR, 'checkout.html'), 'utf-8');
+  const fonte = html.match(/async function finalizarCompra\(event\) \{[\s\S]*?\n        \}/);
+
+  // Executa o finalizarCompra REAL num contexto vm com DOM, fetch e storages falsos.
+  function montar({ fetchImpl, flagInicial } = {}) {
+    const sessao = new Map(flagInicial !== undefined ? [['checkoutEmAndamento', flagInicial]] : []);
+    const btn = { disabled: false, textContent: '' };
+    const modal = { insertAdjacentHTML: jest.fn(), classList: { add: jest.fn() } };
+    const ctx = {
+      totalBruto: 100,
+      itensAgrupadosGlobais: [{ id: 1, quantidade: 1 }],
+      montarItemPedido: (i) => i,
+      obterUsuarioLogado: () => ({ token: 'tok', email: 'u@x.com' }),
+      carregarConfig: async () => ({ apiUrl: 'https://api.test' }),
+      fetch: jest.fn(fetchImpl || (async () => ({ ok: true, json: async () => ({ orderId: 'abc' }) }))),
+      alert: jest.fn(),
+      setTimeout: jest.fn(),
+      window: { location: { href: '' } },
+      sessionStorage: {
+        getItem: (k) => (sessao.has(k) ? sessao.get(k) : null),
+        setItem: (k, v) => sessao.set(k, String(v)),
+        removeItem: (k) => sessao.delete(k),
+      },
+      localStorage: { removeItem: jest.fn() },
+      document: {
+        getElementById: (id) => {
+          if (id === 'btn-confirmar') return btn;
+          if (id === 'metodo-pix') return { checked: true };
+          return modal;
+        },
+      },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(fonte[0], ctx);
+    const evento = { preventDefault: jest.fn() };
+    return { ctx, sessao, btn, enviar: () => ctx.finalizarCompra(evento) };
+  }
+
+  it('o trecho existe em checkout.html', () => {
+    expect(fonte).not.toBeNull();
+  });
+
+  it('marca a flag durante a requisição e limpa ao receber resposta', async () => {
+    let flagDuranteFetch;
+    const t = montar({
+      fetchImpl: async () => {
+        flagDuranteFetch = t.sessao.get('checkoutEmAndamento');
+        return { ok: true, json: async () => ({ orderId: 'abc' }) };
+      },
+    });
+    await t.enviar();
+    expect(t.ctx.fetch).toHaveBeenCalledTimes(1);
+    expect(Number(flagDuranteFetch)).toBeGreaterThan(0);
+    expect(t.sessao.has('checkoutEmAndamento')).toBe(false);
+  });
+
+  it('com a flag recente (reload no meio do envio) não reenvia o pedido', async () => {
+    const t = montar({ flagInicial: String(Date.now() - 1000) });
+    await t.enviar();
+    expect(t.ctx.fetch).not.toHaveBeenCalled();
+    expect(t.ctx.alert).toHaveBeenCalled();
+    expect(t.btn.disabled).toBe(false);
+  });
+
+  it('flag com mais de 30s (requisição abandonada) não trava o checkout', async () => {
+    const t = montar({ flagInicial: String(Date.now() - 31000) });
+    await t.enviar();
+    expect(t.ctx.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('limpa a flag em caso de erro de rede e reabilita o botão', async () => {
+    const t = montar({ fetchImpl: async () => { throw new Error('offline'); } });
+    await t.enviar();
+    expect(t.sessao.has('checkoutEmAndamento')).toBe(false);
+    expect(t.btn.disabled).toBe(false);
+  });
+
+  it('limpa a flag quando a API responde erro (HTTP 4xx/5xx)', async () => {
+    const t = montar({ fetchImpl: async () => ({ ok: false, json: async () => ({ message: 'x' }) }) });
+    await t.enviar();
+    expect(t.sessao.has('checkoutEmAndamento')).toBe(false);
+    expect(t.ctx.alert).toHaveBeenCalledWith('Falha ao finalizar pedido: x');
   });
 });
 

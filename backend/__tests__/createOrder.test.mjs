@@ -72,6 +72,23 @@ describe('createOrder handler (server-side pricing)', () => {
     expect(result.statusCode).toBe(202);
   });
 
+  it('retorna 401 sem e-mail no JWT e não grava pedido nem publica evento', async () => {
+    const semEmail = { ...makeEvent(), requestContext: { authorizer: { jwt: { claims: {} } } } };
+    const result = await handler(semEmail);
+    expect(result.statusCode).toBe(401);
+    expect(result.headers['Content-Type']).toBe('application/json; charset=utf-8');
+    expect(JSON.parse(result.body).message).toBe('Token inválido ou ausente.');
+    expect(mockDynamoSend).not.toHaveBeenCalled();
+    expect(mockEbSend).not.toHaveBeenCalled();
+  });
+
+  it('retorna 401 sem requestContext (nunca usa e-mail genérico)', async () => {
+    const { requestContext, ...semContexto } = makeEvent();
+    const result = await handler(semContexto);
+    expect(result.statusCode).toBe(401);
+    expect(PutCommand).not.toHaveBeenCalled();
+  });
+
   it('busca o preço no catálogo (GetCommand com id numérico)', async () => {
     await handler(makeEvent());
     const getCall = GetCommand.mock.calls[0][0];

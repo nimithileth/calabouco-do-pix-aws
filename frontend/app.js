@@ -403,7 +403,14 @@ function atualizarCarrinhoHTML() {
 function removerDoCarrinho(index) {
     if (!exigirContaParaAcao('A porta só abre pra quem tem registro na guilda. Faz teu login primeiro.')) return;
 
-    carrinho.splice(index, 1);
+    const item = carrinho[index];
+    if (!item) return;
+    // Linhas agrupadas (quantidade > 1) perdem uma unidade; a linha só sai ao chegar em 1.
+    if ((item.quantidade || 1) > 1) {
+        item.quantidade -= 1;
+    } else {
+        carrinho.splice(index, 1);
+    }
     persistirCarrinhoAtivo();
     atualizarCarrinhoHTML();
 }

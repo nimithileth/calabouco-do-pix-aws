@@ -161,14 +161,11 @@
                         if (acao === 'menos') alvo.qtd -= 1;
                         if (acao === 'remover') alvo.qtd = 0;
 
-                        const novaLista = [];
-                        agrupados.forEach(g => {
-                            for (let c = 0; c < g.qtd; c++) {
-                                const copia = Object.assign({}, g.raw);
-                                delete copia.quantidade;
-                                novaLista.push(copia);
-                            }
-                        });
+                        // Um objeto por item agrupado, com a quantidade explícita
+                        // (sem duplicar N cópias no localStorage).
+                        const novaLista = agrupados
+                            .filter(g => g.qtd > 0)
+                            .map(g => Object.assign({}, g.raw, { quantidade: g.qtd }));
                         salvarCarrinho(novaLista);
                         renderizarPaginaCarrinho();
                     });

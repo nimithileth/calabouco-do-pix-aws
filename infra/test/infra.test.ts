@@ -236,6 +236,13 @@ describe('Lambda Functions', () => {
       Timeout: 15,
     });
   });
+
+  it('a função ProcessOrder tem timeout de 29s, abaixo do visibilityTimeout de 30s da fila', () => {
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'processOrder.handler',
+      Timeout: 29,
+    });
+  });
 });
 
 // ─── API Gateway HTTP API ─────────────────────────────────────────────────────

@@ -158,7 +158,7 @@
             <p style="margin-top: 10px;">
                 Toda a infraestrutura é definida como código em
                 <strong>AWS CDK TypeScript</strong> — nenhum recurso criado manualmente no console.
-                354 testes automatizados (infra + backend + frontend) garantem que nada quebra a cada push.
+                372 testes automatizados (infra + backend + frontend) garantem que nada quebra a cada push.
             </p>
             <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
                 <span class="cmf-tag">Node.js 22</span>
@@ -166,7 +166,7 @@
                 <span class="cmf-tag">TypeScript</span>
                 <span class="cmf-tag">Amazon Bedrock</span>
                 <span class="cmf-tag">GitHub Actions</span>
-                <span class="cmf-tag">Jest 354 testes</span>
+                <span class="cmf-tag">Jest 372 testes</span>
             </div>
         </div>
 
@@ -487,22 +487,24 @@ Lambda chatRag
         <div class="cmf-section">
             <h2>Testes automatizados e documentação</h2>
             <p>
-                O projeto tem <strong>354 testes</strong> distribuídos em três suites
+                O projeto tem <strong>372 testes</strong> distribuídos em três suites
                 independentes, todos rodando no GitHub Actions a cada push ou pull
                 request para <code>main</code>:
             </p>
             <ul style="margin-top: 10px;">
                 <li>
-                    <strong>Infra CDK (61 testes):</strong> valida cada recurso da stack
+                    <strong>Infra CDK (62 testes):</strong> valida cada recurso da stack
                     CloudFormation sintetizada — tabelas (com PITR), filas, Lambdas,
                     stage <code>$default</code> com throttling, IAM Bedrock restrito
                     por ARN de modelo, <code>ALLOW_AUTO_CONFIRM</code> na env da Lambda
-                    Cognito, timeout explícito em <code>createOrder</code>,
+                    Cognito, timeout explícito em <code>createOrder</code> e em
+                    <code>processOrder</code> (29 s, abaixo do visibilityTimeout da fila),
                     ResponseHeadersPolicy, alarmes, budget e Outputs.
                 </li>
                 <li>
-                    <strong>Backend (161 testes):</strong> testes unitários com mocks do
-                    AWS SDK para todas as 7 Lambdas — incluindo sanitização de quantidade
+                    <strong>Backend (163 testes):</strong> testes unitários com mocks do
+                    AWS SDK para todas as 7 Lambdas — incluindo 401 em createOrder quando
+                    o JWT não traz e-mail, sanitização de quantidade
                     (negativa, zero, muito alta), limite de 50 itens, validação de
                     <code>metodoPagamento</code> e precificação de DLC e assinatura pelo
                     catálogo em createOrder (preço adulterado ignorado, DLC/plano
@@ -516,9 +518,12 @@ Lambda chatRag
                     (inclusive os <code>planos</code> do WoW).
                 </li>
                 <li>
-                    <strong>Frontend (132 testes):</strong> lógica de auth (JWT válido,
-                    expirado e malformado, no <code>auth.js</code> real), carrinho com
-                    total/rótulo por quantidade e deduplicação de DLC/assinatura, carrinho
+                    <strong>Frontend (147 testes):</strong> lógica de auth (JWT válido,
+                    expirado e malformado, no <code>auth.js</code> real), e-mail do header
+                    renderizado como texto (sem XSS), carrinho com
+                    total/rótulo por quantidade e deduplicação de DLC/assinatura, remoção
+                    que decrementa a quantidade, um objeto por item ao usar +/- na página
+                    do carrinho, trava de duplo envio no checkout, carrinho
                     preservado quando a sessão expira, destino seguro do redirect do login,
                     mapeamento da busca para o catálogo (WoW), carrinho sem cupom,
                     fallback "Sem nota", payload do checkout com

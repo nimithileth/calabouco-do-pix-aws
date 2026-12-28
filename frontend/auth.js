@@ -92,10 +92,18 @@ function atualizarHeaderAuth() {
 
     const user = obterUsuarioLogado();
     if (user) {
-        container.innerHTML = `
-            <span style="color: var(--text-muted); font-size: 13px;">🧙 ${user.email}</span>
-            <button type="button" onclick="sairDaConta()" class="btn-remover" style="border: 1px solid #444; padding: 5px 10px;">Sair</button>
-        `;
+        // O e-mail vem do localStorage (adulterável): entra via textContent, nunca como HTML.
+        container.textContent = '';
+        const email = document.createElement('span');
+        email.style.cssText = 'color: var(--text-muted); font-size: 13px;';
+        email.textContent = `🧙 ${user.email}`;
+        const btnSair = document.createElement('button');
+        btnSair.type = 'button';
+        btnSair.className = 'btn-remover';
+        btnSair.style.cssText = 'border: 1px solid #444; padding: 5px 10px;';
+        btnSair.textContent = 'Sair';
+        btnSair.addEventListener('click', sairDaConta);
+        container.append(email, ' ', btnSair);
     } else {
         container.innerHTML = `<a href="login.html" style="color: var(--neon-accent);">Entrar / Criar Conta</a>`;
     }

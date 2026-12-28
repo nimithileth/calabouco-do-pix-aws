@@ -187,6 +187,30 @@ describe('carrinho.html — sem cupom MASMORRA10', () => {
     expect(texto(dom, 'resumo-total-final')).toBe('R$ 300,00');
   });
 
+  const salvo = (dom) => JSON.parse(dom.window.localStorage.getItem('carrinhoCompras'));
+
+  it('"+" grava UM objeto com quantidade, sem duplicar cópias no localStorage', () => {
+    const dom = abrirCarrinho({ carrinhoCompras: CARRINHO });
+    dom.window.document.querySelector('button[data-acao="mais"]').click();
+    expect(salvo(dom)).toEqual([{ id: 1, nome: 'Elden Ring', preco: 100, quantidade: 3 }]);
+  });
+
+  it('"-" decrementa a quantidade e, ao chegar a zero, tira o item', () => {
+    const dom = abrirCarrinho({ carrinhoCompras: CARRINHO });
+    dom.window.document.querySelector('button[data-acao="menos"]').click();
+    expect(salvo(dom)).toEqual([{ id: 1, nome: 'Elden Ring', preco: 100, quantidade: 1 }]);
+    dom.window.document.querySelector('button[data-acao="menos"]').click();
+    expect(salvo(dom)).toEqual([]);
+  });
+
+  it('cópias antigas repetidas no storage são consolidadas num objeto só ao clicar', () => {
+    const copia = { id: 2, nome: 'Tyranny', preco: 50 };
+    const dom = abrirCarrinho({ carrinhoCompras: JSON.stringify([copia, copia]) });
+    dom.window.document.querySelector('button[data-acao="mais"]').click();
+    expect(salvo(dom)).toEqual([{ ...copia, quantidade: 3 }]);
+    expect(texto(dom, 'resumo-total-final')).toBe('R$ 150,00');
+  });
+
   it('carrinho vazio renderiza sem erro: totais zerados e botão de checkout desabilitado', () => {
     const dom = abrirCarrinho({});
 
@@ -197,6 +221,45 @@ describe('carrinho.html — sem cupom MASMORRA10', () => {
 });
 
 // ─── 6) sessão expirada não pode apagar o carrinho ────────────────────────────
+
+describe('auth.js — atualizarHeaderAuth não interpreta o e-mail como HTML (código real)', () => {
+  const PAYLOAD = '<img src=x onerror="window.__xss=1">@x.com';
+
+  function header(email) {
+    const dom = criarPagina({
+      html: '<div id="auth-header-slot"></div>',
+      scripts: ['auth.js'],
+      storage: { cognitoIdToken: tokenValido(), cognitoUserEmail: email },
+    });
+    dom.window.eval('atualizarHeaderAuth()');
+    return { dom, slot: dom.window.document.getElementById('auth-header-slot') };
+  }
+
+  it('e-mail adulterado no localStorage aparece como texto, sem criar elementos', () => {
+    const { dom, slot } = header(PAYLOAD);
+    expect(slot.querySelector('img')).toBeNull();
+    expect(slot.textContent).toContain(PAYLOAD);
+    expect(dom.window.__xss).toBeUndefined();
+  });
+
+  it('e-mail normal continua aparecendo, com o botão Sair ligado a sairDaConta', () => {
+    const { dom, slot } = header('u@x.com');
+    expect(slot.querySelector('span').textContent).toBe('🧙 u@x.com');
+    const btn = slot.querySelector('button');
+    expect(btn.textContent).toBe('Sair');
+    dom.window.eval('window.sairDaConta = undefined'); // não deve importar: listener já ligado
+    let chamou = false;
+    dom.window.limparSessaoECarrinho = () => { chamou = true; };
+    try { btn.click(); } catch { /* navegação não implementada no jsdom */ }
+    expect(chamou).toBe(true);
+  });
+
+  it('sem sessão mostra o link de login', () => {
+    const dom = criarPagina({ html: '<div id="auth-header-slot"></div>', scripts: ['auth.js'] });
+    dom.window.eval('atualizarHeaderAuth()');
+    expect(dom.window.document.querySelector('#auth-header-slot a').getAttribute('href')).toBe('login.html');
+  });
+});
 
 describe('auth.js — obterUsuarioLogado (código real)', () => {
   function obter(storage) {
