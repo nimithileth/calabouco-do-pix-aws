@@ -3,14 +3,137 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Calabouço do Pix | Arquitetura Serverless</title>
-    <meta name="description" content="Entenda a arquitetura serverless e orientada a eventos do Calabouço do Pix na AWS.">
+    <title>Calabouço do Pix | Como Foi Feito</title>
+    <meta name="description" content="Arquitetura completa do Calabouço do Pix: serverless AWS, GEO, busca semântica com Amazon Bedrock e chatbot RAG.">
     <link rel="stylesheet" href="style.css">
+    <style>
+        .cmf-section {
+            background: linear-gradient(180deg, #1b1f29 0%, #11131a 100%);
+            border: 1px solid #2a2f3d;
+            border-radius: 12px;
+            padding: 28px 32px;
+            margin-bottom: 28px;
+        }
+        .cmf-section h2 {
+            color: var(--torch-amber);
+            font-size: 20px;
+            margin: 0 0 16px 0;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #2a2f3d;
+        }
+        .cmf-section h3 {
+            color: #e0d8c8;
+            font-size: 15px;
+            margin: 20px 0 8px 0;
+        }
+        .cmf-section p, .cmf-section li {
+            color: var(--text-muted);
+            line-height: 1.75;
+            font-size: 14.5px;
+        }
+        .cmf-section ul {
+            padding-left: 20px;
+            margin: 0;
+        }
+        .cmf-section li {
+            margin-bottom: 6px;
+        }
+        .cmf-section strong {
+            color: #e0d8c8;
+        }
+        .cmf-code {
+            background: #0d0d12;
+            border: 1px solid #2a2a35;
+            border-radius: 8px;
+            padding: 14px 18px;
+            overflow-x: auto;
+            color: var(--torch-amber);
+            font-size: 12.5px;
+            line-height: 1.6;
+            font-family: 'Courier New', monospace;
+            margin: 12px 0;
+        }
+        .cmf-badge {
+            display: inline-block;
+            background: rgba(255, 158, 44, 0.1);
+            border: 1px solid rgba(255, 158, 44, 0.35);
+            color: var(--torch-amber);
+            font-size: 11px;
+            font-family: 'Cinzel', Georgia, serif;
+            font-weight: 700;
+            padding: 2px 10px;
+            border-radius: 20px;
+            margin-right: 6px;
+            vertical-align: middle;
+        }
+        .cmf-tag {
+            display: inline-block;
+            background: rgba(102, 192, 244, 0.1);
+            border: 1px solid rgba(102, 192, 244, 0.25);
+            color: #66c0f4;
+            font-size: 11.5px;
+            padding: 2px 9px;
+            border-radius: 4px;
+            margin: 2px;
+        }
+        .cmf-link {
+            color: var(--torch-amber);
+            text-decoration: none;
+            border-bottom: 1px solid rgba(255, 158, 44, 0.3);
+            transition: 0.2s;
+        }
+        .cmf-link:hover {
+            border-bottom-color: var(--torch-amber);
+        }
+        .cmf-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+            margin-top: 10px;
+        }
+        @media (max-width: 640px) {
+            .cmf-grid { grid-template-columns: 1fr; }
+            .cmf-section { padding: 18px 16px; }
+        }
+        .cmf-card {
+            background: #0e1016;
+            border: 1px solid #2a2f3d;
+            border-radius: 8px;
+            padding: 14px 16px;
+        }
+        .cmf-card strong {
+            display: block;
+            color: var(--torch-amber);
+            font-family: 'Cinzel', Georgia, serif;
+            font-size: 12px;
+            letter-spacing: .5px;
+            margin-bottom: 4px;
+        }
+        .cmf-divider {
+            border: none;
+            border-top: 1px solid #2a2f3d;
+            margin: 20px 0;
+        }
+        .cmf-highlight {
+            background: rgba(200, 168, 75, 0.07);
+            border-left: 3px solid var(--torch-amber);
+            border-radius: 0 6px 6px 0;
+            padding: 10px 16px;
+            margin: 12px 0;
+            color: #e0d8c8;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+    </style>
 </head>
 <body>
 
     <header>
-        <h1><a href="index.html">Calabouço do Pix</a></h1>
+        <h1>
+            <a href="index.html" class="logo-link" aria-label="Calabouço do Pix — início">
+                <img src="logo-sem-fundo.png" alt="Calabouço do Pix" class="logo-header">
+            </a>
+        </h1>
         <div class="header-actions">
             <div class="links-uteis" style="display: flex; align-items: center; gap: 15px;">
                 <a href="index.html">Vitrine</a>
@@ -19,44 +142,307 @@
         </div>
     </header>
 
-    <div class="container" style="max-width: 900px;">
+    <div class="container" style="max-width: 860px;">
         <a href="index.html" class="voltar">← Voltar para a Vitrine</a>
 
-        <div class="coluna-form" style="margin-bottom: 24px;">
-            <h2>Arquitetura Serverless na AWS</h2>
-            <p style="color: var(--text-muted); line-height: 1.6; margin-bottom: 16px;">
-                O <strong>Calabouço do Pix</strong> evoluiu de uma loja estática para uma aplicação distribuída,
-                100% serverless e orientada a eventos na Amazon Web Services, provisionada como código através do
-                <strong>AWS CDK (TypeScript)</strong>.
+        <!-- ─── INTRO ─────────────────────────────────────────────────────── -->
+        <div class="cmf-section">
+            <h2>Como o Calabouço foi construído</h2>
+            <p>
+                O <strong>Calabouço do Pix</strong> é uma loja de jogos RPG 100% serverless na AWS,
+                desenvolvida em duas fases: o <strong>Desafio 1</strong> cobriu a base de comércio
+                serverless com eventos; os aprimoramentos seguintes adicionaram segurança, observabilidade,
+                GEO e, finalmente, o <strong>Desafio 2</strong> trouxe busca semântica e um chatbot RAG
+                com <strong>Amazon Bedrock</strong>.
+            </p>
+            <p style="margin-top: 10px;">
+                Toda a infraestrutura é definida como código em
+                <strong>AWS CDK TypeScript</strong> — nenhum recurso criado manualmente no console.
+                197 testes automatizados (infra + backend + frontend) garantem que nada quebra a cada push.
+            </p>
+            <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
+                <span class="cmf-tag">Node.js 22</span>
+                <span class="cmf-tag">AWS CDK</span>
+                <span class="cmf-tag">TypeScript</span>
+                <span class="cmf-tag">Amazon Bedrock</span>
+                <span class="cmf-tag">GitHub Actions</span>
+                <span class="cmf-tag">Jest 197 testes</span>
+            </div>
+        </div>
+
+        <!-- ─── DESAFIO 1: BASE SERVERLESS ───────────────────────────────── -->
+        <div class="cmf-section">
+            <h2>Desafio 1 — Base serverless e orientada a eventos</h2>
+
+            <pre class="cmf-code">
+Navegador ──▶ CloudFront (OAC) ──▶ S3 (front-end estático)
+    │
+    ├──▶ Cognito UserPool  (cadastro / login JWT, autoConfirm no pré-signup)
+    │
+    └──▶ API Gateway HTTP API (CORS restrito ao domínio CloudFront)
+              │
+              ├── GET  /products    ──▶ Lambda getProducts  ──▶ DynamoDB CalaboucoProducts
+              ├── POST /orders  🔒  ──▶ Lambda createOrder  ──▶ DynamoDB CalaboucoOrders
+              │                              │  preço buscado no catálogo server-side
+              │                              └──▶ EventBridge CalaboucoEventBus
+              │                                         │
+              │                                         ▼
+              │                                    SQS CalaboucoOrdersQueue (batchSize=1)
+              │                                         │  maxReceiveCount=3 → DLQ
+              │                                         ▼
+              │                                    Lambda processOrder
+              │                                    (idempotência via ConditionExpression)
+              │
+              ├── GET  /orders  🔒  ──▶ Lambda getOrders  ──▶ GSI userEmail-createdAt-index
+              └── GET  /orders/{id} 🔒  (autorização por propriedade: userEmail do JWT)
+            </pre>
+
+            <h3>Serviços AWS utilizados</h3>
+            <div class="cmf-grid">
+                <div class="cmf-card">
+                    <strong>S3 + CloudFront</strong>
+                    Bucket privado BLOCK_ALL com OAC. REDIRECT_TO_HTTPS,
+                    ResponseHeadersPolicy (X-Frame-Options: DENY, nosniff,
+                    Referrer-Policy) e cache desactivado para HTML/manifests.
+                </div>
+                <div class="cmf-card">
+                    <strong>API Gateway HTTP</strong>
+                    8 rotas. CORS restrito via parâmetro CDK — só o domínio
+                    CloudFront. Authorizer JWT Cognito nas rotas de pedidos.
+                </div>
+                <div class="cmf-card">
+                    <strong>Lambda (Node.js 22)</strong>
+                    7 funções: getProducts, createOrder, processOrder,
+                    getOrders, autoConfirmUser, semanticSearch, chatRag.
+                    Código fonte isolado por responsabilidade em <code>.mjs</code>.
+                </div>
+                <div class="cmf-card">
+                    <strong>DynamoDB</strong>
+                    2 tabelas Pay-per-Request. Orders com GSI
+                    <code>userEmail-createdAt-index</code> para listar pedidos
+                    por utilizador sem Scan.
+                </div>
+                <div class="cmf-card">
+                    <strong>EventBridge + SQS + DLQ</strong>
+                    Evento <code>OrderCreated</code> publicado pelo createOrder,
+                    consumido via SQS (buffer + retry). Após 3 falhas a mensagem
+                    vai para a DLQ (retenção 14 dias).
+                </div>
+                <div class="cmf-card">
+                    <strong>Cognito</strong>
+                    Self-signup com trigger preSignUp (auto-confirmação).
+                    Token JWT validado pelo API Gateway — nunca pelo cliente.
+                    Senha mínima de 6 chars com dígito obrigatório.
+                </div>
+                <div class="cmf-card">
+                    <strong>CloudWatch + SNS + Budget</strong>
+                    6 alarmes (DLQ, 2 Lambdas de pedidos, 2 Lambdas de IA,
+                    5xx API). Alertas por e-mail via SNS. Budget mensal
+                    configurável com avisos a 80% e 100%.
+                </div>
+                <div class="cmf-card">
+                    <strong>Validação server-side</strong>
+                    <code>createOrder</code> ignora preço enviado pelo browser.
+                    Busca o preço oficial no DynamoDB de Produtos e recalcula
+                    total e desconto PIX (5%) no servidor.
+                </div>
+            </div>
+        </div>
+
+        <!-- ─── GEO ───────────────────────────────────────────────────────── -->
+        <div class="cmf-section">
+            <h2>GEO — Descoberta por motores de busca e agentes de IA</h2>
+            <p>
+                Além de ser funcional para humanos, a loja foi preparada para ser
+                descoberta e compreendida por crawlers, LLMs e agentes de comércio.
             </p>
 
-            <pre style="background: #0d0d12; border: 1px solid #2a2a35; border-radius: 8px; padding: 16px; overflow-x: auto; color: var(--neon-accent); font-size: 13px; line-height: 1.5;">
-[Navegador] ──▶ [Amazon S3 (Front-end)]
-     │
-     ├──▶ [Amazon Cognito] (Cadastro / Login + Token JWT)
-     │
-     └──▶ [API Gateway HTTP API]
-               ├── GET /products  ──▶ [Lambda: getProducts]  ──▶ [DynamoDB: CalaboucoProducts]
-               └── POST /orders   ──▶ [Lambda: createOrder]  ──▶ [DynamoDB: CalaboucoOrders]
-                                            │
-                                            ▼
-                                   [Amazon EventBridge]
-                                            │
-                                            ▼
-                                   [Lambda: processOrder] ──▶ Atualiza status do pedido
-            </pre>
+            <h3>Arquivos estáticos de descoberta</h3>
+            <ul>
+                <li>
+                    <strong>robots.txt</strong> — Libera as páginas públicas (vitrine, produto,
+                    como-fiz) e bloqueia rotas transacionais
+                    (<code>/checkout.html</code>, <code>/perfil.html</code>, <code>/login.html</code>).
+                    Referencia o sitemap.
+                </li>
+                <li>
+                    <strong>sitemap.xml</strong> — Lista as URLs públicas com
+                    <code>&lt;changefreq&gt;</code> e <code>&lt;priority&gt;</code>.
+                </li>
+                <li>
+                    <strong>llms.txt</strong> — Markdown simples descrevendo o catálogo,
+                    categorias, regras de pagamento e onde encontrar os dados estruturados.
+                    Legível por LLMs sem executar JavaScript.
+                </li>
+                <li>
+                    <strong>ucp-manifest.json</strong> — Manifesto UCP com os endpoints
+                    reais da API, fluxo de autenticação e contagem do catálogo.
+                </li>
+            </ul>
+
+            <h3>Open Graph, Twitter Cards e Canonical</h3>
+            <p>
+                Todas as páginas têm <code>&lt;link rel="canonical"&gt;</code>,
+                <code>og:title</code>, <code>og:description</code>,
+                <code>og:image</code> (apontando para <code>og-cover.jpeg</code>
+                servido pelo CloudFront) e <code>twitter:card: summary_large_image</code>.
+                Páginas de produto injectam meta tags dinâmicas via
+                <code>dungeon-extras.js</code> usando a capa do jogo do CDN Steam
+                (público, sem autenticação).
+            </p>
+
+            <h3>JSON-LD Schema.org — 0 erros, 0 avisos</h3>
+            <p>
+                O script <code>scripts/generate-jsonld.mjs</code> gera em tempo de build
+                um bloco <code>&lt;script type="application/ld+json"&gt;</code> com
+                um <strong>ItemList</strong> contendo os 20 produtos do catálogo real,
+                cada um como <code>Product + Offer</code>. Campos usados:
+                <code>name</code>, <code>description</code>, <code>image</code>,
+                <code>url</code>, <code>price</code>, <code>priceCurrency: "BRL"</code>,
+                <code>availability: InStock</code>. Nenhum campo inventado
+                (<code>brand</code>, <code>sku</code>, <code>aggregateRating</code>
+                não existem nos dados e não foram adicionados). Validado no
+                <code>validator.schema.org</code> com 0 erros e 0 avisos.
+            </p>
+            <div class="cmf-highlight">
+                O JSON-LD está no HTML estático entregue pelo servidor — crawlers que
+                não executam JavaScript (incluindo Googlebot em cold fetch) recebem os
+                dados estruturados de todos os 20 jogos.
+            </div>
         </div>
 
-        <div class="coluna-form">
-            <h2>Componentes da Solução</h2>
-            <ul style="color: var(--text-muted); line-height: 1.8; padding-left: 20px;">
-                <li><strong style="color: #fff;">Amazon S3:</strong> Hospedagem dos arquivos estáticos e geração automática do <code>config.json</code> durante o deploy.</li>
-                <li><strong style="color: #fff;">Amazon Cognito:</strong> Autenticação de usuários e emissão de tokens JWT validados diretamente pelo API Gateway.</li>
-                <li><strong style="color: #fff;">Amazon API Gateway:</strong> Roteamento HTTP com CORS configurado e proteção da rota de checkout.</li>
-                <li><strong style="color: #fff;">AWS Lambda &amp; DynamoDB:</strong> Execução sob demanda em Node.js 20 e armazenamento NoSQL escalável.</li>
-                <li><strong style="color: #fff;">Amazon EventBridge:</strong> Desacoplamento entre a gravação do pedido e o processamento assíncrono.</li>
+        <!-- ─── DESAFIO 2: IA ─────────────────────────────────────────────── -->
+        <div class="cmf-section">
+            <h2>Desafio 2 — IA com Amazon Bedrock</h2>
+            <p>
+                Três camadas de IA foram adicionadas ao catálogo, todas usando o
+                <strong>Amazon Bedrock</strong> como infraestrutura de modelos — sem
+                servidor de ML próprio, sem custo fixo.
+            </p>
+
+            <h3>1. Enriquecimento do catálogo (batch offline)</h3>
+            <p>
+                O script <code>scripts/enrich-catalog.mjs</code> chama o modelo
+                <strong>amazon.nova-micro-v1:0</strong> para cada um dos 20 produtos
+                e pede inferências razoáveis baseadas no gênero e estilo do jogo:
+                <code>tags</code>, <code>sinopseExpandida</code>,
+                <code>publicoAlvo</code>, <code>mecanicasPrincipais</code>,
+                <code>estiloDeJogo</code> e <code>dificuldadePercebida</code>.
+            </p>
+            <p>
+                O modelo <strong>nunca inventa</strong> preço, estoque, nota ou
+                plataforma — os dados base continuam sendo os do
+                <code>products.json</code>. O resultado é salvo em
+                <code>backend/data/products-enriched.json</code> e versionado no
+                repositório. O flag <code>--dry-run</code> usa fallbacks locais sem
+                chamar a AWS (usado no CI).
+            </p>
+
+            <h3>2. Busca semântica (GET /search?q=...)</h3>
+            <pre class="cmf-code">
+query do utilizador
+    │
+    ▼
+Lambda semanticSearch
+    ├── Gera embedding da query com Titan Embed Text v2 (1536 dim)
+    ├── Carrega catalog-embeddings.json (~120 KB, empacotado com a Lambda)
+    ├── Calcula similaridade de cosseno contra os 20 vetores em memória
+    ├── Filtra por threshold ≥ 0.25 e devolve top-5 por relevância
+    └── Fallback lexical automático se o Bedrock falhar (mode: "lexical_fallback")
+            </pre>
+            <div class="cmf-highlight">
+                <strong>Por que JSON estático em vez de banco vetorial?</strong>
+                20 produtos × 1536 floats ≈ 120 KB. A busca exaustiva por cosseno
+                em memória leva &lt;1 ms e tem custo zero de infraestrutura.
+                OpenSearch Serverless mínimo custa ~$700/mês — completamente
+                desproporcional para um catálogo deste tamanho.
+            </div>
+
+            <h3>3. Oráculo do Calabouço — chatbot RAG (POST /chat)</h3>
+            <pre class="cmf-code">
+mensagem do utilizador
+    │
+    ▼
+Lambda chatRag
+    ├── Valida payload (≤500 chars, trunca histórico a 4 trocas)
+    ├── Recupera top-5 produtos via embeddings (ou fallback lexical)
+    ├── Detecção determinística de perguntas de preço:
+    │       "mais barato" → ordena os 20 por preço ASC, coloca o mais barato no topo
+    │       "mais caro"   → ordena DESC
+    │       "abaixo de X" → filtra por preço ≤ X
+    ├── Monta system prompt com:
+    │       · Lista oficial dos 20 jogos reais (id, nome, preço, link)
+    │       · Top-5 semânticos destacados
+    │       · Regras anti-alucinação (proibido inventar nome, misturar id/nome,
+    │         alterar preço, inventar descontos além do PIX 5%)
+    │       · Regras anti-injection
+    ├── Chama amazon.nova-micro-v1:0 (maxTokens: 450, temperature: 0.2)
+    ├── Valida pós-geração: se a resposta citar id= inexistente → fallback seguro
+    └── Retorna response + sources (produtos recuperados, sem vetores)
+            </pre>
+            <p>
+                O modelo responde <strong>somente</strong> com base nos 20 produtos reais.
+                Se perguntarem sobre um jogo fora do catálogo (ex: The Witcher 3),
+                o Oráculo responde que não tem esse título e sugere alternativas.
+                Tentativas de prompt injection (revelar o system prompt, mudar de papel)
+                recebem uma resposta padrão fixa.
+            </p>
+        </div>
+
+        <!-- ─── TESTES E LINKS ─────────────────────────────────────────────── -->
+        <div class="cmf-section">
+            <h2>Testes automatizados e documentação</h2>
+            <p>
+                O projeto tem <strong>197 testes</strong> distribuídos em três suites
+                independentes, todos rodando no GitHub Actions a cada push ou pull
+                request para <code>main</code>:
+            </p>
+            <ul style="margin-top: 10px;">
+                <li>
+                    <strong>Infra CDK (55 testes):</strong> valida cada recurso da stack
+                    CloudFormation sintetizada — tabelas, filas, Lambdas, rotas, IAM,
+                    alarmes, budget e ResponseHeadersPolicy.
+                </li>
+                <li>
+                    <strong>Backend (77 testes):</strong> testes unitários com mocks do
+                    AWS SDK para todas as 7 Lambdas, incluindo idempotência SQS,
+                    validação server-side de preços, autorização por propriedade nos
+                    pedidos, busca semântica (cosseno + fallback) e chatRag
+                    (anti-alucinação, detecção de preço, validação pós-resposta).
+                </li>
+                <li>
+                    <strong>Frontend (65 testes):</strong> lógica de auth, carrinho,
+                    checkout, GEO (robots.txt, sitemap, llms.txt, JSON-LD, og:image)
+                    e identidade visual (logo, widget de chat).
+                </li>
+            </ul>
+
+            <hr class="cmf-divider">
+
+            <h3>Links úteis</h3>
+            <ul>
+                <li>
+                    <a class="cmf-link" href="https://github.com/nimithileth/calabouco-do-pix-aws" target="_blank" rel="noopener">
+                        Repositório no GitHub
+                    </a>
+                    — código-fonte completo, README com instruções de deploy e testes.
+                </li>
+                <li>
+                    <a class="cmf-link" href="https://github.com/nimithileth/calabouco-do-pix-aws/blob/main/docs/RELATORIO_AVALIACAO_IA.md" target="_blank" rel="noopener">
+                        Relatório de Avaliação de IA
+                    </a>
+                    — arquitetura RAG, tabela com 8 queries de teste (busca + chatbot),
+                    metodologia anti-alucinação e limitações conhecidas.
+                </li>
+                <li>
+                    <a class="cmf-link" href="https://github.com/nimithileth/calabouco-do-pix-aws/blob/main/docs/RELATORIO_GEO.md" target="_blank" rel="noopener">
+                        Relatório GEO
+                    </a>
+                    — robots.txt, sitemap.xml, llms.txt, JSON-LD validado e Open Graph.
+                </li>
             </ul>
         </div>
+
     </div>
 
     <script src="auth.js"></script>
