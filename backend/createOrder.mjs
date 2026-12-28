@@ -105,7 +105,19 @@ function precificarItem(produto, ref) {
 
 export const handler = async (event) => {
     try {
-        const body = JSON.parse(event.body || "{}");
+        // JSON inválido (ou corpo que não é um objeto, como "null" ou um array) é erro do
+        // cliente: 400, e não 500 do catch geral.
+        let body;
+        try {
+            body = JSON.parse(event.body || "{}");
+            if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
+        } catch {
+            return {
+                statusCode: 400,
+                headers: { "Content-Type": "application/json; charset=utf-8" },
+                body: JSON.stringify({ message: "Body inválido." }),
+            };
+        }
 
         // RF-03: aceita apenas itens com id+quantidade, metodoPagamento e codigoCupom
         // (DLC e assinatura também enviam dlcId/produtoId ou planoId para localizar o item).
@@ -244,7 +256,8 @@ export const handler = async (event) => {
             }),
         };
     } catch (error) {
-        console.error("Erro ao criar pedido:", error);
+        // Só a mensagem: o objeto de erro do SDK carrega ARNs, nomes de tabela e metadados internos.
+        console.error("Erro ao criar pedido:", error?.message ?? "erro desconhecido");
         return {
             statusCode: 500,
             headers: { "Content-Type": "application/json; charset=utf-8" },

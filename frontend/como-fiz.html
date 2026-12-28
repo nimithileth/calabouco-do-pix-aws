@@ -158,7 +158,7 @@
             <p style="margin-top: 10px;">
                 Toda a infraestrutura é definida como código em
                 <strong>AWS CDK TypeScript</strong> — nenhum recurso criado manualmente no console.
-                283 testes automatizados (infra + backend + frontend) garantem que nada quebra a cada push.
+                349 testes automatizados (infra + backend + frontend) garantem que nada quebra a cada push.
             </p>
             <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
                 <span class="cmf-tag">Node.js 22</span>
@@ -166,7 +166,7 @@
                 <span class="cmf-tag">TypeScript</span>
                 <span class="cmf-tag">Amazon Bedrock</span>
                 <span class="cmf-tag">GitHub Actions</span>
-                <span class="cmf-tag">Jest 283 testes</span>
+                <span class="cmf-tag">Jest 349 testes</span>
             </div>
         </div>
 
@@ -291,9 +291,23 @@ Navegador ──▶ CloudFront (OAC) ──▶ S3 (front-end estático)
                 <div class="cmf-card">
                     <strong>Expiração de JWT no frontend</strong>
                     <code>obterUsuarioLogado()</code> decodifica o payload do token
-                    com <code>atob</code> e verifica o campo <code>exp</code>. Token
-                    expirado ou malformado limpa a sessão e retorna <code>null</code>,
-                    prevenindo erros 401 silenciosos no checkout.
+                    com <code>atob</code> e verifica o campo <code>exp</code>, evitando
+                    erros 401 silenciosos no checkout. Token expirado ou malformado
+                    retorna <code>null</code>. Só o logout (ou a ausência total de
+                    token) apaga o carrinho: quem passa mais de 1 h com a loja aberta
+                    não perde os itens e os recupera ao logar de novo.
+                </div>
+                <div class="cmf-card">
+                    <strong>Redirect pós-login seguro</strong>
+                    O login só aceita como destino uma página interna
+                    (<code>checkout.html</code>, <code>perfil.html</code>…). URL
+                    absoluta, <code>//host</code> e <code>javascript:</code> caem na
+                    home, evitando open redirect e execução de código depois do login.
+                </div>
+                <div class="cmf-card">
+                    <strong>Uma chave de ativação por unidade</strong>
+                    <code>processOrder</code> gera <code>quantidade</code> chaves por
+                    linha do pedido: 3 cópias do mesmo jogo geram 3 chaves distintas.
                 </div>
                 <div class="cmf-card">
                     <strong>Markdown seguro no chat (anti-XSS)</strong>
@@ -473,7 +487,7 @@ Lambda chatRag
         <div class="cmf-section">
             <h2>Testes automatizados e documentação</h2>
             <p>
-                O projeto tem <strong>283 testes</strong> distribuídos em três suites
+                O projeto tem <strong>349 testes</strong> distribuídos em três suites
                 independentes, todos rodando no GitHub Actions a cada push ou pull
                 request para <code>main</code>:
             </p>
@@ -487,20 +501,27 @@ Lambda chatRag
                     ResponseHeadersPolicy, alarmes, budget e Outputs.
                 </li>
                 <li>
-                    <strong>Backend (131 testes):</strong> testes unitários com mocks do
+                    <strong>Backend (161 testes):</strong> testes unitários com mocks do
                     AWS SDK para todas as 7 Lambdas — incluindo sanitização de quantidade
                     (negativa, zero, muito alta), limite de 50 itens, validação de
                     <code>metodoPagamento</code> e precificação de DLC e assinatura pelo
                     catálogo em createOrder (preço adulterado ignorado, DLC/plano
                     inexistente → 400); batch com múltiplos records em processOrder;
-                    mismatch id/nome e empate de preço no chatRag; <code>ALLOW_AUTO_CONFIRM</code>
-                    habilitada e desabilitada em autoConfirmUser; log sanitizado em
-                    getOrders.
+                    mismatch id/nome, empate de preço, limite de preço ("abaixo de 100",
+                    "até R$ 59,90") e validação do histórico no chatRag; body inválido → 400
+                    em createOrder; uma chave por unidade em processOrder;
+                    <code>ALLOW_AUTO_CONFIRM</code> habilitada e desabilitada em
+                    autoConfirmUser; log sanitizado em getOrders; e uma suíte que compara
+                    <code>catalog-embeddings.json</code> com <code>products.json</code>
+                    (inclusive os <code>planos</code> do WoW).
                 </li>
                 <li>
-                    <strong>Frontend (91 testes):</strong> lógica de auth (incluindo JWT
-                    expirado), carrinho com total/rótulo por quantidade e deduplicação
-                    de DLC/assinatura, payload do checkout com
+                    <strong>Frontend (127 testes):</strong> lógica de auth (JWT válido,
+                    expirado e malformado, no <code>auth.js</code> real), carrinho com
+                    total/rótulo por quantidade e deduplicação de DLC/assinatura, carrinho
+                    preservado quando a sessão expira, destino seguro do redirect do login,
+                    mapeamento da busca para o catálogo (WoW), carrinho sem cupom,
+                    fallback "Sem nota", payload do checkout com
                     <code>dlcId</code>/<code>planoId</code>,
                     <code>renderMarkdownSafe</code> (negrito, itálico, links Markdown com
                     <code>rel="noopener noreferrer"</code>, URL solta → "Ver página do

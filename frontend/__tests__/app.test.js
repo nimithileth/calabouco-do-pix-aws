@@ -10,7 +10,6 @@
  *  - removerDoCarrinho: remove item por índice correctamente
  *  - iniciarCheckout: bloqueia sem login; bloqueia com carrinho vazio
  *  - filtrarProdutos: filtra por nome (case-insensitive)
- *  - buscarMetadadosJogo: normaliza nome e faz lookup; fallback para jogo desconhecido
  *  - RF-06 / GEO: robots.txt, sitemap.xml, llms.txt e JSON-LD existem no frontend
  */
 
@@ -76,37 +75,6 @@ function iniciarCheckout(carrinho, auth) {
 function filtrarProdutos(termo, produtosGlobais) {
   const t = termo.toLowerCase();
   return produtosGlobais.filter(p => p.nome.toLowerCase().includes(t));
-}
-
-// ─── buscarMetadadosJogo — cópia fiel de dados-critica.js após a correção ─────
-//
-// A correção remove apóstrofes antes de normalizar, garantindo que:
-//   "Baldur's Gate 3" → remove ' → "Baldurs Gate 3" → lowercase → "baldurs gate 3"
-//                     → replace([^a-z0-9]+, -) → "baldurs-gate-3"
-// Casa directamente com a chave do dicionário sem depender do fallback parcial.
-const METADADOS_JOGOS = {
-  'baldurs-gate-3': { nota: 96, fonte: 'Metacritic (PC)', selo: 'Aclamação Universal', totalPremios: 35, premios: [] },
-  'elden-ring': { nota: 96, fonte: 'Metacritic (PC / PS5)', selo: 'Aclamação Universal', totalPremios: 330, premios: [] },
-};
-
-function buscarMetadadosJogo(nomeJogo) {
-  const normalizado = nomeJogo
-    .toLowerCase()
-    .replace(/'/g, '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '');
-
-  if (METADADOS_JOGOS[normalizado]) return METADADOS_JOGOS[normalizado];
-
-  const chaveEncontrada = Object.keys(METADADOS_JOGOS).find(chave =>
-    normalizado.includes(chave) || chave.includes(normalizado)
-  );
-
-  return chaveEncontrada ? METADADOS_JOGOS[chaveEncontrada] : {
-    nota: 85, fonte: 'Metacritic', selo: 'Geralmente Favorável', totalPremios: 1,
-    premios: ['Seleção Oficial do Calabouço'],
-  };
 }
 
 // ─── Produtos de teste ────────────────────────────────────────────────────────
@@ -225,44 +193,6 @@ describe('filtrarProdutos', () => {
     const result = filtrarProdutos('DARK', PRODUTOS);
     expect(result).toHaveLength(1);
     expect(result[0].nome).toBe('Dark Souls 3');
-  });
-});
-
-describe('buscarMetadadosJogo', () => {
-  it('encontra metadados por nome com apóstrofe (lookup exacto via chave correta)', () => {
-    // "Baldur's Gate 3" → remove ' → "baldurs-gate-3" → casa directamente
-    const meta = buscarMetadadosJogo("Baldur's Gate 3");
-    expect(meta.nota).toBe(96);
-    expect(meta.selo).toBe('Aclamação Universal');
-  });
-
-  it('normaliza acentos e espaços no lookup', () => {
-    // "Elden Ring" → "elden-ring"
-    const meta = buscarMetadadosJogo('Elden Ring');
-    expect(meta.nota).toBe(96);
-  });
-
-  it('retorna fallback para jogo desconhecido', () => {
-    const meta = buscarMetadadosJogo('Jogo Inexistente');
-    expect(meta.nota).toBe(85);
-    expect(meta.premios).toContain('Seleção Oficial do Calabouço');
-  });
-
-  it('faz correspondência parcial para DLCs (nome contém a chave base)', () => {
-    // "Elden Ring DLC" → "elden-ring-dlc"; "elden-ring" ⊂ "elden-ring-dlc"
-    const meta = buscarMetadadosJogo('Elden Ring DLC');
-    expect(meta.nota).toBe(96);
-  });
-
-  it('apóstrofe não parte o slug — lookup directo sem fallback parcial', () => {
-    // Sem a correção, "Baldur's Gate 3" normalizaria para "baldur-s-gate-3"
-    // e nunca casaria directamente. Com a correção, usa lookup O(1).
-    // Este teste documenta e protege esse comportamento.
-    const meta = buscarMetadadosJogo("Baldur's Gate 3");
-    // Deve ser lookup exacto — se o fallback parcial fosse necessário,
-    // 'baldur-s-gate-3' não estaria no dicionário e cairia no fallback (nota 85).
-    expect(meta.nota).not.toBe(85);
-    expect(meta.nota).toBe(96);
   });
 });
 

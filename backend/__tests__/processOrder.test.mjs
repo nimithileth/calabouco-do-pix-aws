@@ -128,6 +128,33 @@ describe('processOrder handler (SQS + idempotência)', () => {
     expect(c1).not.toBe(c2);
   });
 
+  it('quantidade 3 gera exatamente 3 chaves de ativação diferentes (uma por unidade)', async () => {
+    await handler(makeSqsEvent({ itens: [{ nome: 'Elden Ring', quantidade: 3 }] }));
+    const chaves = UpdateCommand.mock.calls[0][0].ExpressionAttributeValues[':chaves'];
+
+    expect(chaves).toHaveLength(3);
+    chaves.forEach((c) => {
+      expect(c.item).toBe('Elden Ring');
+      expect(c.chaveAtivacao).toMatch(/^PIX-[0-9A-F]{6}-[0-9A-F]{6}$/);
+    });
+    expect(new Set(chaves.map((c) => c.chaveAtivacao)).size).toBe(3);
+  });
+
+  it('pedido misto: chaves = soma das quantidades (2 + 1), sem quantidade assume 1', async () => {
+    await handler(makeSqsEvent({
+      itens: [
+        { nome: 'Baldur\'s Gate 3', quantidade: 2 },
+        { nome: 'Trilha Sonora' },               // sem quantidade → 1
+        { nome: 'World of Warcraft', quantidade: 0 }, // inválida → 1
+      ],
+    }));
+    const chaves = UpdateCommand.mock.calls[0][0].ExpressionAttributeValues[':chaves'];
+
+    expect(chaves.map((c) => c.item)).toEqual([
+      "Baldur's Gate 3", "Baldur's Gate 3", 'Trilha Sonora', 'World of Warcraft',
+    ]);
+  });
+
   it('processa batch com múltiplos records, confirmando cada pedido individualmente', async () => {
     const event = {
       Records: [

@@ -194,7 +194,6 @@ calabouco-do-pix-aws/
 ├── frontend/                   # Interface Web estática
 │   ├── app.js
 │   ├── auth.js
-│   ├── dados-critica.js
 │   ├── dungeon-extras.js
 │   ├── index.html              # Home com JSON-LD, OG, busca IA, chat Oráculo
 │   ├── logo-sem-fundo.png

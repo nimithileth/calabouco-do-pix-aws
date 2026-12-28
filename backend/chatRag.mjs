@@ -36,7 +36,9 @@ const ID_RESIDUE_RE = /(?<![/?=])\s*\(?\s*[Ii][Dd]\s*[:=]?\s*\d+\s*\)?(?!\d)/g;
 const PRICE_SORT_PATTERNS = {
     cheapest: /mais?\s+barat|menor\s+pre[cç]|mais?\s+em\s+conta|barato|preço\s+mais\s+baixo/i,
     expensive: /mais?\s+car[ao]|maior\s+pre[cç]|preço\s+mais\s+alto/i,
-    under: /abaixo\s+de|até\s+R?\$?\s*(\d+)|menos\s+de\s+R?\$?\s*(\d+)/i,
+    // Um único grupo de captura (o valor), aceitando decimais com vírgula ou ponto.
+    // Antes, "abaixo de" não capturava número e o limite virava NaN.
+    under: /(?:abaixo\s+de|até|menos\s+de)\s*R?\$?\s*(\d+(?:[.,]\d{1,2})?)/i,
 };
 
 let catalogEmbeddings = null;
@@ -141,7 +143,7 @@ function detectPriceIntent(query, allProducts) {
     }
     const underMatch = query.match(PRICE_SORT_PATTERNS.under);
     if (underMatch) {
-        const limit = parseFloat(underMatch[1] || underMatch[2]);
+        const limit = parseFloat((underMatch[1] || '0').replace(',', '.'));
         const filtered = withPrice
             .filter((p) => p.effectivePrice <= limit)
             .sort((a, b) => a.effectivePrice - b.effectivePrice);
@@ -235,6 +237,38 @@ function stripInternalIds(text) {
     return text.replace(ID_RESIDUE_RE, "").replace(/\s{2,}/g, " ").trim();
 }
 
+/**
+ * O histórico vem do cliente e não é confiável. Mantém só turnos válidos:
+ *  - objeto com role "user" | "assistant" (qualquer outro role, como "system", é descartado,
+ *    evitando que o cliente injete instruções) e content string não vazia;
+ *  - no máximo MAX_HISTORY_TURNS trocas;
+ *  - alternância user/assistant começando em "user" e terminando em "assistant", porque a API do
+ *    Bedrock rejeita conversas fora desse formato (a nova mensagem do usuário entra logo depois).
+ * Itens inválidos (null, string, número…) antes causavam TypeError fora do try → HTTP 500.
+ */
+function sanitizarHistorico(history) {
+    if (!Array.isArray(history)) return [];
+
+    const validos = history
+        .filter((h) => h && typeof h === "object"
+            && (h.role === "user" || h.role === "assistant")
+            && typeof h.content === "string" && h.content.trim() !== "")
+        .slice(-MAX_HISTORY_TURNS * 2);
+
+    const alternado = [];
+    for (const h of validos) {
+        const anterior = alternado[alternado.length - 1];
+        if (!anterior && h.role !== "user") continue;                // não pode começar com assistant
+        if (anterior && anterior.role === h.role) {
+            alternado[alternado.length - 1] = h;                      // mesmo role seguido: fica o mais recente
+        } else {
+            alternado.push(h);
+        }
+    }
+    if (alternado.length && alternado[alternado.length - 1].role === "user") alternado.pop();
+    return alternado;
+}
+
 export const handler = async (event) => {
     let body;
     try {
@@ -254,9 +288,7 @@ export const handler = async (event) => {
 
     const sanitized = message.replace(/[\x00-\x1F\x7F]/g, "").trim();
 
-    const truncatedHistory = Array.isArray(history)
-        ? history.slice(-MAX_HISTORY_TURNS * 2)
-        : [];
+    const truncatedHistory = sanitizarHistorico(history);
 
     const allProducts = getEmbeddings();
     const { sources, mode } = await retrieveContext(sanitized);

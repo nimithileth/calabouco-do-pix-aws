@@ -19,9 +19,14 @@ function exigirContaParaAcao(mensagem) {
 
 function persistirCarrinhoAtivo() {
     if (typeof obterUsuarioLogado === 'function' && !obterUsuarioLogado()) {
-        carrinho = [];
-        window.carrinho = carrinho;
-        localStorage.removeItem('carrinhoCompras');
+        // Sem sessão válida. Só limpa se não há token nenhum (logout real). Se o token apenas
+        // expirou, preserva o carrinho salvo e NÃO grava o estado em memória por cima dele
+        // (com sessão expirada o array em memória começa vazio).
+        if (!localStorage.getItem('cognitoIdToken')) {
+            carrinho = [];
+            window.carrinho = carrinho;
+            localStorage.removeItem('carrinhoCompras');
+        }
         return;
     }
     window.carrinho = carrinho;
@@ -55,7 +60,10 @@ function sincronizarMochilaCabecalho() {
 // =============================================================
 
 document.addEventListener('DOMContentLoaded', async () => {
-    if (typeof obterUsuarioLogado === 'function' && !obterUsuarioLogado()) {
+    if (typeof obterUsuarioLogado === 'function' && !obterUsuarioLogado()
+        && !localStorage.getItem('cognitoIdToken')) {
+        // Só limpa se não há token nenhum (logout real), não se o token apenas expirou:
+        // assim o usuário não perde o carrinho depois de 1h e o recupera ao logar de novo.
         carrinho = [];
         window.carrinho = carrinho;
         localStorage.removeItem('carrinhoCompras');

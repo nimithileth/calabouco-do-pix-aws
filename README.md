@@ -93,19 +93,46 @@ environment: {
 - **Limite de itens:** o array `itens` é rejeitado com HTTP 400 se tiver mais de 50 entradas, antes de qualquer chamada ao DynamoDB.
 - **Sanitização de `quantidade`:** `Math.max(1, Math.min(99, Math.floor(Number(item.quantidade) || 1)))` — sem negativos, zero, NaN ou valores absurdos.
 - **Método de pagamento:** só `"cartao"` ou `"pix"` (omitido assume `"cartao"`); qualquer outro valor retorna HTTP 400 `Método de pagamento inválido.`.
+- **Body inválido:** JSON malformado, `null`, array ou valor que não seja objeto retorna HTTP 400 `Body inválido.` (antes caía no catch geral e voltava 500).
 - **DLCs e assinaturas:** o preço sempre vem do catálogo. DLC: `{ id: "3-bg3-deluxe" }` ou `{ produtoId, dlcId }`; só o primeiro hífen separa produto e DLC, porque o `dlcId` pode ter hífens. O servidor busca o produto pai e procura a DLC em `dlcs[]`. Assinatura: `{ id, planoId }`, com o plano procurado em `planos[]`; nome, preço e rótulo do plano vêm do catálogo. DLC ou plano inexistente retorna HTTP 400, e assinatura sem `planoId` também (o produto não tem preço próprio). Ids inválidos (`NaN`, zero, negativo, decimal) retornam 400 sem consultar o DynamoDB.
 
 ### Expiração de JWT no frontend
 
-`obterUsuarioLogado()` em `auth.js` decodifica o payload do token com `atob` e verifica o campo `exp`. Se o token estiver expirado ou malformado, limpa `localStorage` e retorna `null`, evitando erros 401 silenciosos no checkout.
+`obterUsuarioLogado()` em `auth.js` decodifica o payload do token com `atob` e verifica o campo `exp`, evitando erros 401 silenciosos no checkout:
+
+- **Token expirado:** retorna `null` (o app pede novo login), mas o token **não é apagado**. É isso que permite distinguir "expirou" de "logout".
+- **Token malformado** (sem payload, base64 ou JSON inválido): remove só as credenciais e retorna `null`.
+- **O carrinho só é apagado quando não há token nenhum** (logout real, via `limparSessaoECarrinho()`). Quem fica mais de 1 h com a loja aberta não perde os itens e os recupera ao logar de novo. A regra vale em `app.js` e em `dungeon-extras.js` (que carrega em todas as páginas).
+
+### Redirect pós-login (anti open redirect)
+
+`login.html` só aceita como destino um nome de página interna (`/^[a-z0-9\-]+\.html$/i`, como `checkout.html`). URL absoluta, `//host` e `javascript:` caem em `index.html`; sem isso, um link `login.html?redirect=javascript:...` executaria código no domínio da loja depois do login e poderia roubar o token do `localStorage`.
 
 ### Renderização Markdown segura no chat
 
 `renderMarkdownSafe()` em `index.html` escapa HTML antes de processar qualquer substituição Markdown, prevenindo XSS. Links Markdown são renderizados com `rel="noopener noreferrer"` e apenas esquemas `https?://` são aceitos. URLs de produto soltas (fallback do modelo) viram `<a>Ver página do jogo</a>`.
 
-### Log sanitizado em `getOrders`
+### Log sanitizado em `getOrders` e `createOrder`
 
 `console.error` registra apenas `error.message`, sem o objeto SDK completo, impedindo que ARNs, nomes de tabela ou stack traces apareçam nos logs do CloudWatch.
+
+### Busca semântica × catálogo (WoW)
+
+O `/search` devolve só um subconjunto de campos (sem `tipo`/`planos`), e o WoW não tem `preco`. O `handleSearch` troca cada resultado pelo produto completo de `produtosGlobais` (mesmo `id`), preservando a ordem de relevância. Antes o WoW aparecia como jogo de R$ 0,00 e corrompia o carrinho. O `catalog-embeddings.json` mantém os `planos` do WoW (o chat deriva o preço de `planos[0]`), e o `scripts/generate-embeddings.mjs` não os remove mais. `backend/__tests__/catalogData.test.mjs` compara os embeddings com `scripts/products.json`.
+
+### Entrega e carrinho
+
+- **Uma chave de ativação por unidade:** `processOrder` gera `quantidade` chaves por linha do pedido (3 cópias = 3 chaves distintas).
+- **Sem cupom no carrinho:** o campo `MASMORRA10` foi removido de `carrinho.html`. O servidor só conhece o desconto PIX de 5% (aplicado no checkout) e rejeita `codigoCupom`, então o desconto mostrado no carrinho nunca era cobrado.
+
+### Chat (Oráculo)
+
+- **Limite de preço:** "abaixo de 100", "até R$ 59,90", "menos de 200" funcionam (um único grupo de captura, decimais com vírgula ou ponto). Antes, "abaixo de N" dava limite `NaN`.
+- **Histórico validado:** só entram turnos objeto com `role` `user`/`assistant` e `content` string; `system` e itens inválidos são descartados (antes um item `null` causava HTTP 500), e a conversa é normalizada para alternar `user`/`assistant` como a API do Bedrock exige.
+
+### Metadados de crítica
+
+O fallback de `dungeon-extras.js` para jogo sem cadastro mostra "Sem nota" e a fonte "Catálogo Calabouço do Pix", sem nota ou fonte inventadas. `dados-critica.js` (código morto, nenhuma página o carregava) foi removido. Obs.: Oblivion Remastered e Skyrim ainda não têm entrada própria em `METADADOS_JOGOS` e usam esse fallback.
 
 ---
 
@@ -223,11 +250,12 @@ calabouco-do-pix-aws/
 │   │   └── catalog-embeddings.json  # Vetores Titan Embed (gerado)
 │   └── __tests__/
 │       ├── autoConfirmUser.test.mjs  # 6 testes (inclui env var desabilitada)
-│       ├── chatRag.test.mjs          # 32 testes (inclui mismatch id/nome e empate de preço)
-│       ├── createOrder.test.mjs      # 50 testes (inclui quantidade, limite 50, metodoPagamento, DLC e assinatura)
+│       ├── catalogData.test.mjs      # 7 testes (embeddings × products.json, WoW com planos)
+│       ├── chatRag.test.mjs          # 47 testes (inclui mismatch id/nome, empate e limite de preço, histórico)
+│       ├── createOrder.test.mjs      # 56 testes (inclui quantidade, limite 50, metodoPagamento, DLC, assinatura e body inválido)
 │       ├── getOrders.test.mjs
 │       ├── getProducts.test.mjs
-│       ├── processOrder.test.mjs     # 11 testes (inclui batch multi-record)
+│       ├── processOrder.test.mjs     # 13 testes (inclui batch multi-record e uma chave por unidade)
 │       └── semanticSearch.test.mjs
 ├── docs/
 │   ├── RELATORIO_AVALIACAO_IA.md
@@ -235,7 +263,6 @@ calabouco-do-pix-aws/
 ├── frontend/                   # Interface Web estática
 │   ├── app.js                  # carrinho com incremento de quantidade
 │   ├── auth.js                 # obterUsuarioLogado com verificação de exp (JWT)
-│   ├── dados-critica.js        # fallback neutro para jogos não mapeados
 │   ├── dungeon-extras.js
 │   ├── index.html              # Home com JSON-LD, OG, busca IA, chat Oráculo
 │   ├── logo-sem-fundo.png
@@ -246,8 +273,9 @@ calabouco-do-pix-aws/
 │   ├── style.css
 │   ├── ucp-manifest.json
 │   └── __tests__/
-│       ├── app.test.js         # inclui testes de renderMarkdownSafe
+│       ├── app.test.js         # carrinho, renderMarkdownSafe, montarItemPedido
 │       ├── auth.test.js
+│       ├── paginas-reais.test.js  # scripts/páginas reais em jsdom: login, busca, carrinho, sessão
 │       └── package.json
 ├── infra/                      # IaC AWS CDK (TypeScript)
 │   ├── bin/infra.ts
@@ -297,7 +325,7 @@ node seed.mjs
 
 ## 🧪 Testes automatizados
 
-283 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
+349 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
 
 ### Pré-requisito (primeira vez)
 
@@ -317,20 +345,20 @@ node node_modules/jest/bin/jest.js --no-coverage --forceExit
 
 Valida: DynamoDB (tabelas, GSI, PITR), SQS+DLQ, EventBridge, Cognito (trigger + `ALLOW_AUTO_CONFIRM`), 7 Lambdas (handlers, envs, timeout `createOrder`), 8 rotas API, stage `$default` com throttling, S3, CloudFront, ResponseHeadersPolicy, IAM Bedrock restrito por ARN, 6 alarmes, Budget, Outputs.
 
-### Backend (`backend/`) — 131 testes
+### Backend (`backend/`) — 161 testes
 
 ```bash
 cd backend
 node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --forceExit
 ```
 
-Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (server-side pricing, sanitização de quantidade, limite de 50 itens, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo), processOrder (SQS + idempotência + batch multi-record), getOrders (JWT + 403 + log sanitizado), getProducts, semanticSearch (cosseno + fallback), chatRag (RAG + truncamento de histórico + anti-alucinação + mismatch id/nome + empate de preço em "mais barato/mais caro"), `Content-Type` com `charset=utf-8` nos handlers.
+Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (server-side pricing, sanitização de quantidade, limite de 50 itens, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo, body inválido → 400, log sem objeto do SDK), processOrder (SQS + idempotência + batch multi-record + uma chave por unidade), getOrders (JWT + 403 + log sanitizado), getProducts, semanticSearch (cosseno + fallback), chatRag (RAG + anti-alucinação + mismatch id/nome + empate e limite de preço + validação do histórico), catalogData (embeddings × `products.json`, `planos` do WoW), `Content-Type` com `charset=utf-8` nos handlers.
 
-### Frontend (`frontend/__tests__/`) — 91 testes
+### Frontend (`frontend/__tests__/`) — 127 testes
 
 ```bash
 cd frontend/__tests__
 node node_modules/jest/bin/jest.js --no-coverage --forceExit
 ```
 
-Cobre: auth.js (8 erros Cognito + login/logout), app.js real em jsdom (total e rótulo por quantidade, deduplicação de DLC/assinatura) + checkout (agrupamento e payload `montarItemPedido` com `dlcId`/`planoId`) + guarda de sessão do perfil, `renderMarkdownSafe` (negrito, itálico, links Markdown com `rel="noopener noreferrer"`, URL solta → "Ver página do jogo", escape XSS, bloqueio de `javascript:`), GEO (robots.txt, sitemap, llms.txt, JSON-LD, og:image) e identidade visual (logo, widget de chat).
+Cobre: auth.js (8 erros Cognito + login/logout), app.js real em jsdom (total e rótulo por quantidade, deduplicação de DLC/assinatura) + checkout (agrupamento e payload `montarItemPedido` com `dlcId`/`planoId`) + guarda de sessão do perfil, `paginas-reais.test.js` (scripts e páginas reais em jsdom: destino do redirect do login, mapeamento da busca para o catálogo, carrinho sem cupom, `auth.js` com token válido/expirado/malformado, carrinho preservado na expiração e limpo sem token, fallback "Sem nota"), `renderMarkdownSafe` (negrito, itálico, links Markdown com `rel="noopener noreferrer"`, URL solta → "Ver página do jogo", escape XSS, bloqueio de `javascript:`), GEO (robots.txt, sitemap, llms.txt, JSON-LD, og:image) e identidade visual (logo, widget de chat).

@@ -94,8 +94,10 @@ async function main() {
             }
         }
 
-        // Armazena produto completo + embedding (exclui campos muito pesados)
-        const { dlcs: _d, planos: _p, ...productBase } = product;
+        // Armazena produto + embedding. Remove só `dlcs` (pesado e sem uso no chat/busca).
+        // `planos` DEVE ficar: a assinatura (WoW) não tem `preco`, e o chatRag deriva o preço
+        // de planos[0]. Sem ele o WoW some do ranking de preço e aparece como "N/A" no prompt.
+        const { dlcs: _d, ...productBase } = product;
         result.push({ ...productBase, embedding });
     }
 

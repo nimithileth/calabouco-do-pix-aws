@@ -947,9 +947,9 @@
         return {
             ano: "2022",
             dataCompleta: "14/out./2022",
-            nota: 85,
-            fonte: "Metacritic (PC)",
-            selo: "Geralmente Favorável",
+            nota: null,
+            fonte: "Catálogo Calabouço do Pix",
+            selo: "Sem nota",
             faixaEtaria: "+16 (Fantasia / RPG)",
             idadeMinima: 16,
             totalPremios: 1,
@@ -1059,7 +1059,10 @@
         if (!ehPaginaPerfil || estaLogado()) return;
 
         localStorage.removeItem("calabouco_historico");
-        limparCarrinhoSemAutorizacao();
+        // Token expirado (ainda presente) preserva o carrinho; sem token nenhum, limpa.
+        if (!localStorage.getItem("cognitoIdToken")) {
+            limparCarrinhoSemAutorizacao();
+        }
 
         const mainEl = document.querySelector("main.container") || document.querySelector(".container") || document.body;
         mainEl.innerHTML = `
@@ -2053,7 +2056,7 @@
                 </div>
                 <div class="card-steam-row">
                     <span class="card-steam-label">Metacritic</span>
-                    <span class="metacritic-pill ${info.amarela ? "amarela" : ""}">Nota ${info.nota}/100</span>
+                    <span class="metacritic-pill ${info.amarela ? "amarela" : ""}">${info.nota == null ? "Sem nota" : `Nota ${info.nota}/100`}</span>
                 </div>
                 <div class="card-steam-row">
                     <span class="card-steam-label">Honrarias</span>
@@ -2141,7 +2144,7 @@
 
                         <span class="steam-meta-key">Crítica Oficial:</span>
                         <span class="steam-meta-value">
-                            <span class="meta-nota-destaque ${info.amarela ? "amarela" : ""}">${info.nota}/100</span>
+                            ${info.nota == null ? "" : `<span class="meta-nota-destaque ${info.amarela ? "amarela" : ""}">${info.nota}/100</span>`}
                             <strong>${escaparHTML(info.fonte)}</strong> &bull; ${escaparHTML(info.selo)}
                         </span>
 
@@ -2213,7 +2216,8 @@
     }
 
     document.addEventListener("DOMContentLoaded", () => {
-        if (!estaLogado()) {
+        // Só limpa se não há token nenhum (logout real). Token apenas expirado preserva o carrinho.
+        if (!estaLogado() && !localStorage.getItem("cognitoIdToken")) {
             limparCarrinhoSemAutorizacao();
         }
 

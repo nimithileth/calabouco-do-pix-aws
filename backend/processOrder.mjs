@@ -15,10 +15,14 @@ export const handler = async (event) => {
 
         console.log(`Processando pedido ${pedido.orderId} de ${pedido.userEmail}...`);
 
-        const chavesGeradas = (pedido.itens || []).map((item) => ({
-            item: item.nome,
-            chaveAtivacao: `PIX-${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
-        }));
+        // Uma chave por UNIDADE comprada (quantidade 3 → 3 chaves distintas), não por linha.
+        const chavesGeradas = (pedido.itens || []).flatMap((item) => {
+            const qtd = Math.max(1, Number(item.quantidade) || 1);
+            return Array.from({ length: qtd }, () => ({
+                item: item.nome,
+                chaveAtivacao: `PIX-${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+            }));
+        });
 
         try {
             // Escrita atômica com ConditionExpression para garantir idempotência.

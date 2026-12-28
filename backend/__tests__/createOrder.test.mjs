@@ -154,10 +154,49 @@ describe('createOrder handler (server-side pricing)', () => {
     expect(result.statusCode).toBe(500);
   });
 
-  it('retorna 500 para JSON inválido no body', async () => {
+  it('retorna 400 (não 500) para JSON inválido no body', async () => {
     const event = { ...makeEvent(), body: '{invalid' };
     const result = await handler(event);
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(result.body).message).toBe('Body inválido.');
+    expect(mockDynamoSend).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['null', 'null'],
+    ['array', '[1,2,3]'],
+    ['número', '42'],
+    ['string JSON', '"texto"'],
+  ])('body JSON que não é objeto (%s) → 400', async (_rotulo, bruto) => {
+    const result = await handler({ ...makeEvent(), body: bruto });
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(result.body).message).toBe('Body inválido.');
+    expect(mockDynamoSend).not.toHaveBeenCalled();
+  });
+
+  it('body ausente continua tratado como objeto vazio → 400 de carrinho vazio', async () => {
+    const result = await handler({ ...makeEvent(), body: undefined });
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(result.body).message).toBe('O carrinho está vazio.');
+  });
+
+  it('erro interno logado só com a mensagem, sem o objeto do SDK (500 genérico ao cliente)', async () => {
+    const espiao = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const erroSdk = Object.assign(new Error('DynamoDB timeout'), {
+      $metadata: { requestId: 'abc' },
+      arn: 'arn:aws:dynamodb:us-east-1:123456789012:table/CalaboucoProducts',
+    });
+    mockDynamoSend.mockRejectedValueOnce(erroSdk);
+
+    const result = await handler(makeEvent());
+
     expect(result.statusCode).toBe(500);
+    expect(JSON.parse(result.body).message).toBe('Erro ao registrar o pedido.');
+    expect(espiao).toHaveBeenCalledWith('Erro ao criar pedido:', 'DynamoDB timeout');
+    const logado = JSON.stringify(espiao.mock.calls);
+    expect(logado).not.toContain('arn:aws');
+    expect(logado).not.toContain('requestId');
+    espiao.mockRestore();
   });
  
   // ─── Validação de quantidade ───────────────────────────────────────────────

@@ -37,19 +37,9 @@
             <aside class="coluna-resumo">
                 <h2>Resumo do Saque</h2>
 
-                <div class="cupom-box">
-                    <input type="text" id="input-cupom" placeholder="Cupom (ex: MASMORRA10)">
-                    <button type="button" id="btn-aplicar-cupom">Aplicar</button>
-                </div>
-                <p id="msg-cupom" style="font-size:12px; color:var(--torch-amber); margin:0 0 12px 0;"></p>
-
                 <div class="desconto-pix-resumo">
                     <span>Subtotal das Relíquias</span>
                     <span id="resumo-subtotal">R$ 0,00</span>
-                </div>
-                <div class="desconto-pix-resumo" id="linha-desconto-cupom" style="display:none;">
-                    <span>Desconto do Cupom (10%)</span>
-                    <span id="resumo-desconto" style="color:#66c0f4;">- R$ 0,00</span>
                 </div>
                 <div class="desconto-pix-resumo">
                     <span>Tributo da Masmorra</span>
@@ -95,8 +85,6 @@
                 });
             }
 
-            let cupomAtivo = localStorage.getItem('calabouco_cupom') === 'MASMORRA10';
-
             function renderizarPaginaCarrinho() {
                 const container = document.getElementById('lista-carrinho-pagina');
                 const itens = lerCarrinho();
@@ -111,7 +99,6 @@
                     `;
                     document.getElementById('resumo-subtotal').textContent = formatarBRL(0);
                     document.getElementById('resumo-total-final').textContent = formatarBRL(0);
-                    document.getElementById('linha-desconto-cupom').style.display = 'none';
                     document.getElementById('btn-ir-checkout').disabled = true;
                     document.getElementById('btn-ir-checkout').style.opacity = '0.5';
                     return;
@@ -158,18 +145,10 @@
                     `;
                 }).join('');
 
-                const desconto = cupomAtivo ? subtotal * 0.10 : 0;
-                const totalFinal = Math.max(0, subtotal - desconto);
-
+                // Sem cupom: o servidor não conhece descontos além do PIX (aplicado no checkout),
+                // então subtotal e total são iguais aqui.
                 document.getElementById('resumo-subtotal').textContent = formatarBRL(subtotal);
-                if (cupomAtivo) {
-                    document.getElementById('linha-desconto-cupom').style.display = 'flex';
-                    document.getElementById('resumo-desconto').textContent = '- ' + formatarBRL(desconto);
-                    document.getElementById('msg-cupom').textContent = 'Cupom MASMORRA10 ativo (10% de desconto).';
-                } else {
-                    document.getElementById('linha-desconto-cupom').style.display = 'none';
-                }
-                document.getElementById('resumo-total-final').textContent = formatarBRL(totalFinal);
+                document.getElementById('resumo-total-final').textContent = formatarBRL(subtotal);
 
                 container.querySelectorAll('button[data-acao]').forEach(btn => {
                     btn.addEventListener('click', () => {
@@ -195,20 +174,6 @@
                     });
                 });
             }
-
-            document.getElementById('btn-aplicar-cupom').addEventListener('click', () => {
-                const val = document.getElementById('input-cupom').value.trim().toUpperCase();
-                if (val === 'MASMORRA10') {
-                    cupomAtivo = true;
-                    localStorage.setItem('calabouco_cupom', 'MASMORRA10');
-                    renderizarPaginaCarrinho();
-                } else {
-                    cupomAtivo = false;
-                    localStorage.removeItem('calabouco_cupom');
-                    document.getElementById('msg-cupom').textContent = 'Runa inválida. Tenta MASMORRA10.';
-                    renderizarPaginaCarrinho();
-                }
-            });
 
             document.getElementById('btn-limpar-mochila').addEventListener('click', () => {
                 salvarCarrinho([]);

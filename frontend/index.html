@@ -553,12 +553,13 @@
                 const data = await res.json();
 
                 if (data.results && data.results.length > 0) {
-                    // Mapeia resultados para o formato da vitrine
-                    const mapped = data.results.map(r => ({
-                        ...r,
-                        // Preenche campos ausentes com defaults para produtos de assinatura
-                        preco: r.preco || 0,
-                    }));
+                    // Troca cada resultado pelo produto completo do catálogo (mesmo id): preserva
+                    // tipo, planos, dlcs e preco reais. O /search devolve só um subconjunto de campos
+                    // (sem tipo/planos), o que fazia o WoW aparecer como jogo de R$ 0,00.
+                    const mapped = data.results.map(r => {
+                        const original = produtosGlobais.find(p => p.id === r.id);
+                        return original || r;
+                    });
                     renderizarVitrine(mapped);
                     semanticActive = true;
                     const modeLabel = data.mode === 'semantic' ? '🔮 busca semântica' : '🔤 busca por texto';

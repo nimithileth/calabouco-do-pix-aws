@@ -85,7 +85,10 @@
                 await logarUsuario(email, senha);
 
                 const params = new URLSearchParams(window.location.search);
-                window.location.href = params.get('redirect') || 'index.html';
+                // Só aceita nome de página interna (ex.: checkout.html). Bloqueia URL absoluta,
+                // "//host" e "javascript:", que permitiriam open redirect / XSS pós-login.
+                const dest = params.get('redirect') || '';
+                window.location.href = /^[a-z0-9\-]+\.html$/i.test(dest) ? dest : 'index.html';
             } catch (err) {
                 erroEl.textContent = err.message;
                 erroEl.style.display = 'block';

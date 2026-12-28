@@ -43,17 +43,17 @@ function obterUsuarioLogado() {
     // Tokens expirados causam 401 silencioso no checkout — melhor detectar aqui.
     try {
         const payloadB64 = token.split('.')[1];
-        if (payloadB64) {
-            const payload = JSON.parse(atob(payloadB64.replace(/-/g, '+').replace(/_/g, '/')));
-            if (payload.exp && Date.now() / 1000 > payload.exp) {
-                // Token expirado — limpa sessão e retorna null para forçar novo login
-                localStorage.removeItem('cognitoIdToken');
-                localStorage.removeItem('cognitoUserEmail');
-                return null;
-            }
+        if (!payloadB64) throw new Error('JWT sem payload'); // não é um JWT: cai no catch (inválido)
+        const payload = JSON.parse(atob(payloadB64.replace(/-/g, '+').replace(/_/g, '/')));
+        if (payload.exp && Date.now() / 1000 > payload.exp) {
+            // Token expirado: sem sessão válida (retorna null → o app pede novo login), mas o
+            // token NÃO é apagado aqui. É assim que app.js/dungeon-extras.js distinguem
+            // "expirou" (preserva o carrinho) de "logout / sem token" (limpa o carrinho).
+            // Só limparSessaoECarrinho() (logout explícito) apaga token e carrinho juntos.
+            return null;
         }
     } catch (_) {
-        // JWT malformado — trata como sessão inválida
+        // JWT malformado: sessão inválida. Remove só as credenciais; nunca mexe no carrinho.
         localStorage.removeItem('cognitoIdToken');
         localStorage.removeItem('cognitoUserEmail');
         return null;
