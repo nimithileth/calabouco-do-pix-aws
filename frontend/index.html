@@ -427,7 +427,7 @@
                 <a href="como-fiz.html">Como Fiz</a>
                 <span id="auth-header-slot"></span>
             </div>
-            <button class="btn-abrir-carrinho" onclick="toggleCarrinho()" aria-label="Abrir carrinho de compras">
+            <button class="btn-abrir-carrinho" onclick="toggleCarrinho()" aria-label="Abrir carrinho de compras" aria-expanded="false">
                 🛒 Carrinho <span class="contador-badge" id="cart-count">0</span>
             </button>
         </div>
@@ -442,7 +442,7 @@
             <span id="busca-modo" style="font-size:11px;color:var(--text-muted);margin-left:4px;margin-top:4px;display:none;" aria-live="polite"></span>
             <div class="busca-oraculo-cta">
                 Não sabe qual jogar?
-                <button onclick="toggleChat();document.getElementById('chat-input').focus();" class="btn-oraculo-inline">
+                <button onclick="abrirChat()" class="btn-oraculo-inline">
                     ✨ Pergunte ao Oráculo (IA)
                 </button>
             </div>
@@ -452,7 +452,7 @@
 
     <div class="overlay" id="overlay" onclick="toggleCarrinho()" aria-hidden="true"></div>
     
-    <div class="carrinho-lateral" id="carrinho-lateral" aria-label="Grimório de compras">
+    <div class="carrinho-lateral" id="carrinho-lateral" aria-label="Grimório de compras" aria-hidden="true">
         <div class="carrinho-header">
             <h2>Seu Grimório</h2>
             <button class="btn-fechar" onclick="toggleCarrinho()" aria-label="Fechar carrinho">✖</button>
@@ -480,7 +480,7 @@
             🔮 Pergunte ao Oráculo
         </button>
 
-        <div id="chat-box" style="display:none;position:absolute;bottom:56px;right:0;width:360px;max-height:520px;background:#1a1a2e;border:1px solid #c8a84b55;border-radius:16px;overflow:hidden;box-shadow:0 8px 40px rgba(0,0,0,0.6);flex-direction:column;">
+        <div id="chat-box" style="display:none;position:absolute;bottom:56px;right:0;width:min(360px, calc(100vw - 24px));max-height:min(520px, calc(100vh - 100px));background:#1a1a2e;border:1px solid #c8a84b55;border-radius:16px;overflow:hidden;box-shadow:0 8px 40px rgba(0,0,0,0.6);flex-direction:column;">
             <!-- Header -->
             <div style="background:linear-gradient(135deg,#2a1f0e,#1a1a2e);padding:14px 16px;border-bottom:1px solid #c8a84b33;display:flex;align-items:center;gap:10px;">
                 <span style="font-size:22px;">🔮</span>
@@ -594,6 +594,20 @@
         }
     }
 
+    // Botão "Pergunte ao Oráculo" da busca: só abre (nunca fecha) e foca o campo.
+    // Com o carrinho lateral aberto, fecha o carrinho antes, senão o chat abriria escondido atrás dele.
+    function abrirChat() {
+        const carrinhoLateral = document.getElementById('carrinho-lateral');
+        if (carrinhoLateral && carrinhoLateral.classList.contains('ativo') && typeof fecharCarrinho === 'function') {
+            fecharCarrinho();
+        }
+        if (!chatOpen) {
+            chatOpen = true;
+            document.getElementById('chat-box').style.display = 'flex';
+        }
+        document.getElementById('chat-input').focus();
+    }
+
     // Chamada por app.js ao abrir o carrinho lateral.
     function fecharChat() {
         chatOpen = false;
@@ -615,52 +629,139 @@
             // Mensagens do utilizador: texto simples (sem Markdown)
             div.textContent = text;
         } else {
-            // Respostas do assistente: renderiza Markdown de forma segura
-            div.innerHTML = renderMarkdownSafe(text);
+            // Respostas do assistente: nós DOM montados por renderMarkdownSafe (sem innerHTML)
+            div.appendChild(renderMarkdownSafe(text));
         }
         container.appendChild(div);
         container.scrollTop = container.scrollHeight;
     }
 
+    // ─── Markdown seguro ──────────────────────────────────────────────────────
+    // A resposta do assistente NUNCA vira string HTML: tudo é montado com createElement /
+    // createTextNode / appendChild. Texto do modelo só entra como nó de texto, e os únicos
+    // atributos criados são href/target/rel/style de links cuja URL passou por urlHttpSegura().
+
+    /** Devolve a URL normalizada se for http(s) absoluta e sem espaços; senão null. */
+    function urlHttpSegura(valor, base) {
+        const bruto = String(valor == null ? '' : valor).trim();
+        if (!bruto || /\s/.test(bruto)) return null;
+        try {
+            const u = base ? new URL(bruto, base) : new URL(bruto);
+            return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : null;
+        } catch (e) {
+            // URL inválida: não vira link; o chamador mostra o texto original como texto.
+            return null;
+        }
+    }
+
+    function criarLinkSeguro(href, rotulo) {
+        const a = document.createElement('a');
+        a.href = href;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.style.cssText = 'color:#c8a84b;text-decoration:underline;';
+        a.textContent = rotulo;
+        return a;
+    }
+
+    /** Inline: negrito, itálico, links Markdown e URLs soltas de produto → nós dentro de `pai`. */
+    function renderizarInlineSafe(texto, pai) {
+        // Alternativas por ordem de precedência (a mais à esquerda no texto vence).
+        // URL genérica http(s) é consumida como texto para que `_`/`*` dentro dela não virem itálico.
+        const re = new RegExp([
+            '\\[(?<ltxt>[^\\]]+)\\]\\((?<lurl>[^)]+)\\)',
+            '\\*\\*(?<b1>.+?)\\*\\*',
+            '(?<![A-Za-z0-9_])__(?<b2>.+?)__(?![A-Za-z0-9_])',
+            '(?<pabs>https?:\\/\\/[^\\s<>"\']+\\/produto\\.html\\?id=\\d+)',
+            '(?<url>https?:\\/\\/[^\\s<>"\']+)',
+            '(?<![\\w./:-])(?<prel>\\/produto\\.html\\?id=\\d+)',
+            '\\*(?<i1>[^*\\s](?:[^*]*?[^*\\s])?)\\*',
+            '(?<![A-Za-z0-9_])_(?<i2>[^_\\s](?:[^_]*?[^_\\s])?)_(?![A-Za-z0-9_])',
+        ].join('|'), 'g');
+
+        const texto_ = (t) => pai.appendChild(document.createTextNode(t));
+        let ultimo = 0;
+        let m;
+        while ((m = re.exec(texto)) !== null) {
+            if (m.index > ultimo) texto_(texto.slice(ultimo, m.index));
+            ultimo = m.index + m[0].length;
+            const g = m.groups;
+
+            if (g.ltxt !== undefined) {
+                const href = urlHttpSegura(g.lurl);
+                if (href) pai.appendChild(criarLinkSeguro(href, g.ltxt));
+                else texto_(m[0]); // esquema não permitido / URL com espaço: texto literal
+            } else if (g.b1 !== undefined || g.b2 !== undefined) {
+                const strong = document.createElement('strong');
+                renderizarInlineSafe(g.b1 !== undefined ? g.b1 : g.b2, strong);
+                pai.appendChild(strong);
+            } else if (g.pabs !== undefined) {
+                const href = urlHttpSegura(g.pabs);
+                if (href) pai.appendChild(criarLinkSeguro(href, 'Ver página do jogo'));
+                else texto_(m[0]);
+            } else if (g.url !== undefined) {
+                texto_(m[0]);
+            } else if (g.prel !== undefined) {
+                const href = urlHttpSegura(g.prel, window.location.href);
+                if (href) pai.appendChild(criarLinkSeguro(href, 'Ver página do jogo'));
+                else texto_(m[0]);
+            } else {
+                const em = document.createElement('em');
+                renderizarInlineSafe(g.i1 !== undefined ? g.i1 : g.i2, em);
+                pai.appendChild(em);
+            }
+        }
+        if (ultimo < texto.length) texto_(texto.slice(ultimo));
+    }
+
     /**
-     * Renderiza Markdown básico de forma segura (sem XSS).
-     * Ordem: escapa HTML primeiro, depois aplica transformações Markdown.
-     * Suporte: negrito, itálico, títulos H3/H2, listas, quebras de linha, links.
+     * Renderiza Markdown básico de forma segura (sem XSS) e devolve um DocumentFragment.
+     * Suporte: títulos ##/###, listas -/*, negrito, itálico, links [texto](url), URL solta de
+     * produto, parágrafos (linha em branco) e quebras de linha.
      */
     function renderMarkdownSafe(text) {
-        // 1. Escapa HTML para prevenir XSS
-        const escaped = text
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
+        const frag = document.createDocumentFragment();
+        const linhas = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n');
+        let paragrafo = null;
+        let primeiro = true;
 
-        return escaped
-            // Títulos H3 e H2 (### e ##)
-            .replace(/^###\s+(.+)$/gm, '<strong style="display:block;margin-top:8px;color:#c8a84b;">$1</strong>')
-            .replace(/^##\s+(.+)$/gm, '<strong style="display:block;margin-top:8px;font-size:14px;color:#c8a84b;">$1</strong>')
-            // Negrito **texto** e __texto__
-            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-            .replace(/__(.+?)__/g, '<strong>$1</strong>')
-            // Itálico *texto* e _texto_ (sem colidir com negrito)
-            .replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '<em>$1</em>')
-            .replace(/(?<!_)_(?!_)(.+?)(?<!_)_(?!_)/g, '<em>$1</em>')
-            // Links Markdown [texto](url) — abre em nova aba, só permite http(s)
-            .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,
-                '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#c8a84b;text-decoration:underline;">$1</a>')
-            // URLs soltas de produto (fallback: modelo não usou Markdown) → link amigável
-            .replace(/(?<![("'>])(https?:\/\/[^\s<>"']+\/produto\.html\?id=\d+)/g,
-                '<a href="$1" target="_blank" rel="noopener noreferrer" style="color:#c8a84b;text-decoration:underline;">Ver página do jogo</a>')
-            // Itens de lista com hífen ou asterisco no início da linha
-            .replace(/^[\-\*]\s+(.+)$/gm, '<span style="display:block;padding-left:12px;">• $1</span>')
-            // Quebras de linha duplas → parágrafo
-            .replace(/\n{2,}/g, '</p><p style="margin:6px 0;">')
-            // Quebras de linha simples
-            .replace(/\n/g, '<br>')
-            // Envolve em parágrafo
-            .replace(/^/, '<p style="margin:0;">')
-            .replace(/$/, '</p>');
+        for (const linha of linhas) {
+            if (linha.trim() === '') { paragrafo = null; continue; }
+
+            let m = /^(#{2,3})\s+(.+)$/.exec(linha);
+            if (m) {
+                paragrafo = null;
+                const titulo = document.createElement('strong');
+                titulo.style.cssText = m[1].length === 3
+                    ? 'display:block;margin-top:8px;color:#c8a84b;'
+                    : 'display:block;margin-top:8px;font-size:14px;color:#c8a84b;';
+                renderizarInlineSafe(m[2], titulo);
+                frag.appendChild(titulo);
+                continue;
+            }
+
+            m = /^[-*]\s+(.+)$/.exec(linha);
+            if (m) {
+                paragrafo = null;
+                const item = document.createElement('span');
+                item.style.cssText = 'display:block;padding-left:12px;';
+                item.appendChild(document.createTextNode('• '));
+                renderizarInlineSafe(m[1], item);
+                frag.appendChild(item);
+                continue;
+            }
+
+            if (!paragrafo) {
+                paragrafo = document.createElement('p');
+                paragrafo.style.cssText = primeiro ? 'margin:0;' : 'margin:6px 0;';
+                primeiro = false;
+                frag.appendChild(paragrafo);
+            } else {
+                paragrafo.appendChild(document.createElement('br'));
+            }
+            renderizarInlineSafe(linha, paragrafo);
+        }
+        return frag;
     }
 
     function appendSources(sources) {

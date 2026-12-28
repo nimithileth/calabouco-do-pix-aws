@@ -369,13 +369,14 @@ describe('auth.js — obterUsuarioLogado (código real)', () => {
     ['sem pontos', 'abc'],
     ['payload com caracteres inválidos', 'a.%%%.c'],
     ['payload que não é JSON', `a.${Buffer.from('nao-json').toString('base64')}.c`],
-  ])('token malformado (%s) → null e remove só as credenciais, nunca o carrinho', (_rotulo, token) => {
+  ])('token malformado (%s) → null, e nada é apagado (igual ao token expirado)', (_rotulo, token) => {
     const { dom, user } = obter({ cognitoIdToken: token, cognitoUserEmail: 'u@x.com', carrinhoCompras: CARRINHO });
 
     expect(user).toBeNull();
     const ls = dom.window.localStorage;
-    expect(ls.getItem('cognitoIdToken')).toBeNull();
-    expect(ls.getItem('cognitoUserEmail')).toBeNull();
+    // O token fica no storage: app.js/dungeon-extras.js leem "sem token" como logout e limpariam o carrinho.
+    expect(ls.getItem('cognitoIdToken')).toBe(token);
+    expect(ls.getItem('cognitoUserEmail')).toBe('u@x.com');
     expect(ls.getItem('carrinhoCompras')).toBe(CARRINHO);
   });
 
@@ -580,5 +581,654 @@ describe('dungeon-extras.js — metadados de crítica e fallback para jogo sem c
     ['index', 'produto', 'checkout', 'carrinho', 'perfil', 'login', 'como-fiz'].forEach((p) => {
       expect(ler(`${p}.html`)).not.toContain('dados-critica');
     });
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Correções FE-01..FE-15: páginas reais carregadas com TODOS os scripts, na ordem do HTML
+// ═════════════════════════════════════════════════════════════════════════════
+
+/**
+ * Abre uma página real do disco e executa, na ordem em que aparecem no documento, os <script src>
+ * locais e os <script> inline (como o navegador faria). `dom.__erros` junta os erros lançados
+ * dentro de listeners (ex.: DOMContentLoaded), que o jsdom só reporta como evento "error".
+ */
+function abrirPaginaReal(arquivo, { storage = {}, session = {}, fetchImpl } = {}) {
+  const erros = [];
+  const dom = new JSDOM(ler(arquivo), {
+    url: `https://loja.test/${arquivo}`,
+    runScripts: 'outside-only',
+    virtualConsole: new VirtualConsole(),
+    beforeParse(window) {
+      Object.entries(storage).forEach(([k, v]) => window.localStorage.setItem(k, v));
+      Object.entries(session).forEach(([k, v]) => window.sessionStorage.setItem(k, v));
+      window.fetch = fetchImpl || (async () => { throw new TypeError('sem rede nos testes'); });
+      window.alert = () => {};
+      window.addEventListener('error', (e) => erros.push(String(e.message)));
+    },
+  });
+  const ctx = dom.getInternalVMContext();
+  dom.window.document.querySelectorAll('script').forEach((s) => {
+    if (s.type && s.type !== 'text/javascript') return; // JSON-LD
+    const src = s.getAttribute('src');
+    new vm.Script(src ? ler(src) : s.textContent, { filename: src || `${arquivo}#inline` }).runInContext(ctx);
+  });
+  dom.__erros = erros;
+  return dom;
+}
+
+const logado = (extra = {}) => ({ cognitoIdToken: tokenValido(), cognitoUserEmail: 'u@x.com', ...extra });
+const contador = (dom) => String(dom.window.document.getElementById('cart-count').innerText);
+const carrinhoSalvo = (dom) => JSON.parse(dom.window.localStorage.getItem('carrinhoCompras'));
+
+// ─── FE-01: XSS no chat (index.html real) ────────────────────────────────────
+
+describe('FE-01 — index.html real: resposta do assistente nunca gera atributos de evento', () => {
+  const PAYLOADS = [
+    '[Ver jogo](http://a https://h/onmouseover=alert`1`//produto.html?id=1)',
+    '[x](JaVaScRiPt:alert(1))',
+    '[x](data:text/html,<script>alert(1)</script>)',
+    '[x](https://ok/a b onmouseover=1)',
+    '**<img src=x onerror=alert(1)>**',
+  ];
+
+  it.each(PAYLOADS)('appendMessage("assistant", %s) → só href/target/rel/style', (payload) => {
+    const dom = abrirPaginaReal('index.html', { storage: logado() });
+    dom.window.eval(`appendMessage('assistant', ${JSON.stringify(payload)})`);
+    const msg = dom.window.document.querySelector('#chat-messages .chat-msg.assistant:last-child');
+    const proibidos = [...msg.querySelectorAll('*')].flatMap((el) => [...el.attributes]
+      .map((a) => a.name).filter((n) => !['href', 'target', 'rel', 'style'].includes(n)));
+    expect(proibidos).toEqual([]);
+    expect(msg.querySelector('img,script,svg,iframe')).toBeNull();
+    expect(dom.__erros).toEqual([]);
+  });
+
+  it('mensagem do usuário continua texto puro', () => {
+    const dom = abrirPaginaReal('index.html', { storage: logado() });
+    dom.window.eval(`appendMessage('user', '<b>oi</b>')`);
+    const msg = dom.window.document.querySelector('#chat-messages .chat-msg.user');
+    expect(msg.textContent).toBe('<b>oi</b>');
+    expect(msg.querySelector('b')).toBeNull();
+  });
+});
+
+// ─── FE-03: abas antigas ──────────────────────────────────────────────────────
+
+describe('FE-03 — carrinho relido do localStorage (app.js real em index.html)', () => {
+  const ITEM1 = { id: 1, nome: 'Elden Ring', preco: 100, tipo: 'jogo', quantidade: 1 };
+  const PRODUTOS = [
+    { id: 1, nome: 'Elden Ring', preco: 100, tipo: 'jogo' },
+    { id: 2, nome: 'Tyranny', preco: 50, tipo: 'jogo' },
+  ];
+
+  async function abaA({ cart = [ITEM1], token = tokenValido() } = {}) {
+    const dom = abrirPaginaReal('index.html', {
+      storage: { cognitoIdToken: token, cognitoUserEmail: 'u@x.com', carrinhoCompras: JSON.stringify(cart) },
+    });
+    await dispararDOMContentLoaded(dom);
+    dom.window.eval(`produtosGlobais = ${JSON.stringify(PRODUTOS)}`);
+    return dom;
+  }
+
+  it('aba A com 1 item; outra aba comprou (storage []); A adiciona outro → storage só com o novo', async () => {
+    const dom = await abaA();
+    expect(contador(dom)).toBe('1');
+
+    dom.window.localStorage.setItem('carrinhoCompras', '[]'); // compra em outra aba
+    dom.window.eval('adicionarAoCarrinho(2)');
+
+    expect(carrinhoSalvo(dom).map((i) => i.id)).toEqual([2]);
+    expect(contador(dom)).toBe('1');
+  });
+
+  it('item adicionado em outra aba não é perdido quando esta aba adiciona outro', async () => {
+    const dom = await abaA({ cart: [] });
+    dom.window.localStorage.setItem('carrinhoCompras', JSON.stringify([{ ...ITEM1, quantidade: 3 }]));
+    dom.window.eval('adicionarAoCarrinho(2)');
+    expect(carrinhoSalvo(dom).map((i) => [i.id, i.quantidade])).toEqual([[1, 3], [2, 1]]);
+  });
+
+  it('evento "storage" da chave carrinhoCompras atualiza o contador', async () => {
+    const dom = await abaA();
+    expect(contador(dom)).toBe('1');
+
+    dom.window.localStorage.setItem('carrinhoCompras', JSON.stringify([
+      { ...ITEM1, quantidade: 2 }, { id: 2, nome: 'Tyranny', preco: 50, quantidade: 3 },
+    ]));
+    dom.window.dispatchEvent(new dom.window.StorageEvent('storage', { key: 'carrinhoCompras' }));
+
+    expect(contador(dom)).toBe('5');
+    expect(dom.window.document.getElementById('total-carrinho').innerText).toBe('R$ 350,00');
+  });
+
+  it('evento "storage" de outra chave é ignorado', async () => {
+    const dom = await abaA();
+    dom.window.localStorage.setItem('carrinhoCompras', '[]');
+    dom.window.dispatchEvent(new dom.window.StorageEvent('storage', { key: 'outraChave' }));
+    expect(contador(dom)).toBe('1');
+  });
+
+  it('remover uma linha que outra aba já comprou não regrava o carrinho antigo', async () => {
+    const dom = await abaA();
+    dom.window.localStorage.setItem('carrinhoCompras', '[]');
+    dom.window.eval('removerDoCarrinho(0)');
+    expect(carrinhoSalvo(dom)).toEqual([]);
+  });
+
+  it('remover usa a linha que o usuário viu, mesmo se outra aba reordenou o carrinho', async () => {
+    const dom = await abaA({ cart: [ITEM1, { id: 2, nome: 'Tyranny', preco: 50, quantidade: 1 }] });
+    // outra aba removeu o item 1: agora o índice 0 do storage é o Tyranny
+    dom.window.localStorage.setItem('carrinhoCompras', JSON.stringify([{ id: 2, nome: 'Tyranny', preco: 50, quantidade: 1 }]));
+    dom.window.eval('removerDoCarrinho(1)'); // usuário clicou no Tyranny (índice 1 na tela antiga)
+    expect(carrinhoSalvo(dom)).toEqual([]);
+  });
+
+  it('token EXPIRADO: carrinho salvo preservado após evento storage e a tela fica zerada', async () => {
+    const dom = await abaA({ token: tokenExpirado() });
+    dom.window.dispatchEvent(new dom.window.StorageEvent('storage', { key: 'carrinhoCompras' }));
+    expect(JSON.parse(dom.window.localStorage.getItem('carrinhoCompras'))).toHaveLength(1);
+    expect(contador(dom)).toBe('0');
+  });
+
+  it('SEM sessão: o carrinho não é persistido ao adicionar (exige login)', async () => {
+    const dom = abrirPaginaReal('index.html');
+    await dispararDOMContentLoaded(dom);
+    dom.window.eval(`produtosGlobais = ${JSON.stringify(PRODUTOS)}`);
+    dom.window.eval('adicionarAoCarrinho(2)');
+    expect(dom.window.localStorage.getItem('carrinhoCompras')).toBeNull();
+  });
+});
+
+// ─── FE-04: logout limpa dados pessoais (auth.js e dungeon-extras.js) ─────────
+
+describe('FE-04 — os dois botões "Sair" apagam sessão, carrinho e dados pessoais', () => {
+  const PESSOAIS_LOCAL = ['cognitoIdToken', 'cognitoUserEmail', 'carrinhoCompras', 'calabouco_perfil', 'calabouco_historico'];
+  const botoes = [
+    ['auth.js (#auth-header-slot)', (doc) => doc.querySelector('#auth-header-slot button')],
+    ['dungeon-extras.js (a[href="#sair"])', (doc) => doc.querySelector('a[href="#sair"]')],
+  ];
+
+  async function paginaLogada() {
+    const dom = abrirPaginaReal('index.html', {
+      storage: logado({
+        carrinhoCompras: CARRINHO,
+        calabouco_perfil: '{"nome":"Fulano","avatar":"x"}',
+        calabouco_historico: '[{"data":"01/01/2025","itens":1,"total":10}]',
+        calabouco_steam_reviews_v4: '{"1":[]}',
+      }),
+      session: { checkoutEmAndamento: String(Date.now()), checkoutIdempotencyKey: '{"chave":"k","assinatura":"s"}' },
+    });
+    await dispararDOMContentLoaded(dom);
+    return dom;
+  }
+
+  it.each(botoes)('clicar em Sair de %s remove as chaves pessoais', async (_nome, achar) => {
+    const dom = await paginaLogada();
+    const btn = achar(dom.window.document);
+    expect(btn).not.toBeNull();
+    PESSOAIS_LOCAL.forEach((k) => expect(dom.window.localStorage.getItem(k)).not.toBeNull());
+
+    btn.click();
+
+    PESSOAIS_LOCAL.forEach((k) => expect(dom.window.localStorage.getItem(k)).toBeNull());
+    expect(dom.window.sessionStorage.getItem('checkoutEmAndamento')).toBeNull();
+    expect(dom.window.sessionStorage.getItem('checkoutIdempotencyKey')).toBeNull();
+    // preferência/conteúdo não pessoal permanece
+    expect(dom.window.localStorage.getItem('calabouco_steam_reviews_v4')).toBe('{"1":[]}');
+  });
+
+  it('dungeon-extras.js não duplica a lógica: o "Sair" chama sairDaConta() do auth.js', () => {
+    const extras = ler('dungeon-extras.js');
+    expect(extras).toContain('sairDaConta();');
+    expect(extras).not.toContain('removeItem("cognitoIdToken")');
+    expect(extras).not.toContain('logoutUsuario');
+  });
+
+  it('carrinho.html também carrega auth.js antes de dungeon-extras.js (o "Sair" precisa dele)', () => {
+    const html = ler('carrinho.html');
+    expect(html.indexOf('<script src="auth.js"></script>')).toBeGreaterThan(-1);
+    expect(html.indexOf('<script src="auth.js"></script>')).toBeLessThan(html.indexOf('<script src="dungeon-extras.js"></script>'));
+  });
+});
+
+// ─── FE-05: CSS do carrinho lateral ───────────────────────────────────────────
+
+describe('FE-05 — carrinho lateral fechado fica fora da tela em qualquer largura', () => {
+  const css = ler('style.css');
+  const regra = (seletor) => {
+    const m = css.match(new RegExp(`(?:^|\\n)${seletor.replace(/\./g, '\\.')}\\s*\\{([^}]*)\\}`));
+    return m ? m[1] : null;
+  };
+
+  it('a regra fechada usa translateX(100%) + visibility:hidden e não usa mais right:-400px', () => {
+    const fechada = regra('.carrinho-lateral');
+    expect(fechada).toMatch(/right:\s*0\s*;/);
+    expect(fechada).toMatch(/transform:\s*translateX\(100%\)/);
+    expect(fechada).toMatch(/visibility:\s*hidden/);
+    expect(fechada).toMatch(/transition:[^;]*transform[^;]*visibility/);
+    expect(css).not.toContain('-400px');
+    expect(css).not.toMatch(/\.carrinho-lateral[^{]*\{[^}]*right:\s*-/);
+  });
+
+  it('a regra .ativo traz o painel de volta e o torna visível', () => {
+    const ativa = regra('.carrinho-lateral.ativo');
+    expect(ativa).toMatch(/transform:\s*translateX\(0\)/);
+    expect(ativa).toMatch(/visibility:\s*visible/);
+  });
+
+  it('o CSS é aplicado no jsdom: fechado = hidden, aberto = visible', () => {
+    const dom = new JSDOM(`<!doctype html><style>${css}</style><div class="carrinho-lateral" id="c"></div>`);
+    const el = dom.window.document.getElementById('c');
+    expect(dom.window.getComputedStyle(el).visibility).toBe('hidden');
+    el.classList.add('ativo');
+    expect(dom.window.getComputedStyle(el).visibility).toBe('visible');
+  });
+
+  it('em telas ≤600px o painel continua 100% de largura (e fechado segue fora da tela pelo transform)', () => {
+    const mobile = css.match(/@media \(max-width: 600px\) \{[\s\S]*?\.carrinho-lateral \{\s*max-width: 100%;\s*\}/);
+    expect(mobile).not.toBeNull();
+  });
+
+  it('nenhum JS posiciona o carrinho via style.right', () => {
+    ['app.js', 'dungeon-extras.js', 'auth.js'].forEach((f) => {
+      expect(ler(f)).not.toMatch(/carrinho-lateral[\s\S]{0,80}style\.right|style\.right[\s\S]{0,80}carrinho-lateral/);
+    });
+  });
+});
+
+// ─── FE-07: abrirChat ─────────────────────────────────────────────────────────
+
+describe('FE-07 — abrirChat() abre (nunca fecha), foca o input e fecha o carrinho antes', () => {
+  const abrir = () => abrirPaginaReal('index.html', { storage: logado() });
+  const box = (dom) => dom.window.document.getElementById('chat-box');
+
+  it('fechado → abre e foca #chat-input', () => {
+    const dom = abrir();
+    dom.window.eval('abrirChat()');
+    expect(box(dom).style.display).toBe('flex');
+    expect(dom.window.document.activeElement.id).toBe('chat-input');
+  });
+
+  it('já aberto → continua aberto (não alterna)', () => {
+    const dom = abrir();
+    dom.window.eval('abrirChat(); abrirChat()');
+    expect(box(dom).style.display).toBe('flex');
+  });
+
+  it('o botão flutuante (toggleChat) continua alternando, inclusive depois de abrirChat', () => {
+    const dom = abrir();
+    dom.window.eval('abrirChat()');
+    dom.window.eval('toggleChat()');
+    expect(box(dom).style.display).toBe('none');
+    dom.window.eval('toggleChat()');
+    expect(box(dom).style.display).toBe('flex');
+  });
+
+  it('com o carrinho aberto, fecha o carrinho e abre o chat', () => {
+    const dom = abrir();
+    const doc = dom.window.document;
+    dom.window.eval('abrirCarrinho()');
+    expect(doc.getElementById('carrinho-lateral').classList.contains('ativo')).toBe(true);
+
+    dom.window.eval('abrirChat()');
+
+    expect(doc.getElementById('carrinho-lateral').classList.contains('ativo')).toBe(false);
+    expect(doc.body.classList.contains('carrinho-aberto')).toBe(false);
+    expect(box(dom).style.display).toBe('flex');
+    expect(doc.activeElement.id).toBe('chat-input');
+  });
+
+  it('o botão inline do Oráculo chama abrirChat()', () => {
+    const dom = abrir();
+    expect(dom.window.document.querySelector('.btn-oraculo-inline').getAttribute('onclick')).toBe('abrirChat()');
+  });
+});
+
+// ─── FE-08: Escape e foco no carrinho lateral ─────────────────────────────────
+
+describe('FE-08 — Escape fecha o carrinho; foco vai ao ✖ e volta a quem abriu', () => {
+  function pagina(arquivo = 'index.html') {
+    const dom = abrirPaginaReal(arquivo, { storage: logado() });
+    const doc = dom.window.document;
+    const abridor = doc.createElement('button');
+    abridor.id = 'abridor-teste';
+    doc.body.appendChild(abridor);
+    return { dom, doc, abridor, lateral: doc.getElementById('carrinho-lateral') };
+  }
+  const escape = (dom) => dom.window.document.dispatchEvent(
+    new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+  it.each(['index.html', 'produto.html'])('%s: abrir foca o botão ✖, Escape fecha e devolve o foco', (arquivo) => {
+    const { dom, doc, abridor, lateral } = pagina(arquivo);
+    abridor.focus();
+    expect(doc.activeElement).toBe(abridor);
+
+    dom.window.eval('toggleCarrinho()');
+
+    expect(lateral.classList.contains('ativo')).toBe(true);
+    expect(doc.activeElement).toBe(lateral.querySelector('.btn-fechar'));
+    expect(lateral.getAttribute('aria-hidden')).toBe('false');
+    expect(doc.querySelector('.btn-abrir-carrinho').getAttribute('aria-expanded')).toBe('true');
+
+    escape(dom);
+
+    expect(lateral.classList.contains('ativo')).toBe(false);
+    expect(doc.getElementById('overlay').classList.contains('ativo')).toBe(false);
+    expect(doc.activeElement).toBe(abridor);
+    expect(lateral.getAttribute('aria-hidden')).toBe('true');
+    expect(doc.querySelector('.btn-abrir-carrinho').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('fechar pelo toggle (✖ / overlay) também devolve o foco', () => {
+    const { dom, doc, abridor } = pagina();
+    abridor.focus();
+    dom.window.eval('toggleCarrinho()');
+    dom.window.eval('toggleCarrinho()');
+    expect(doc.activeElement).toBe(abridor);
+  });
+
+  it('Escape com o carrinho fechado não faz nada (nem tira o foco)', () => {
+    const { dom, doc, abridor, lateral } = pagina();
+    abridor.focus();
+    escape(dom);
+    expect(lateral.classList.contains('ativo')).toBe(false);
+    expect(doc.activeElement).toBe(abridor);
+  });
+
+  it('adicionar item com o carrinho já aberto não troca o elemento que recebe o foco ao fechar', () => {
+    const { dom, doc, abridor } = pagina();
+    abridor.focus();
+    dom.window.eval('abrirCarrinho()');
+    dom.window.eval('abrirCarrinho()'); // ex.: adicionar mais um item
+    escape(dom);
+    expect(doc.activeElement).toBe(abridor);
+  });
+
+  it('as páginas têm o botão ✖ e aria-hidden inicial no painel', () => {
+    ['index.html', 'produto.html'].forEach((arquivo) => {
+      const { lateral } = pagina(arquivo);
+      expect(lateral.querySelector('.btn-fechar')).not.toBeNull();
+      expect(lateral.getAttribute('aria-hidden')).toBe('true');
+    });
+  });
+});
+
+// ─── FE-09: carrinho.html agrupa por ID + plano ───────────────────────────────
+
+describe('FE-09 — carrinho.html agrupa por ID + plano e normaliza quantidades', () => {
+  function abrirCarrinhoHtml(storage) {
+    return new JSDOM(ler('carrinho.html'), {
+      url: 'https://loja.test/carrinho.html',
+      runScripts: 'dangerously',
+      virtualConsole: new VirtualConsole(),
+      beforeParse(window) {
+        Object.entries(storage).forEach(([k, v]) => window.localStorage.setItem(k, v));
+      },
+    });
+  }
+  const cards = (dom) => [...dom.window.document.querySelectorAll('.carrinho-item-card')];
+  const qtds = (dom) => cards(dom).map((c) => c.querySelector('.qtd-controle span').textContent);
+
+  it('dois itens de mesmo nome e ids diferentes ficam em linhas separadas e "+" preserva os ids', () => {
+    const dom = abrirCarrinhoHtml({
+      carrinhoCompras: JSON.stringify([
+        { id: 1, nome: 'Edição Especial', preco: 10, quantidade: 1 },
+        { id: 2, nome: 'Edição Especial', preco: 20, quantidade: 2 },
+      ]),
+    });
+    expect(cards(dom)).toHaveLength(2);
+
+    dom.window.document.querySelector('button[data-acao="mais"]').click();
+
+    expect(carrinhoSalvo(dom).map((i) => [i.id, i.quantidade])).toEqual([[1, 2], [2, 2]]);
+  });
+
+  it('mesma assinatura (mesmo id) com planos diferentes → linhas separadas; mesmo plano soma', () => {
+    const wow = (planoId, planoLabel) => ({ id: 19, nome: 'World of Warcraft', tipo: 'assinatura', preco: 50, planoId, planoLabel });
+    const dom = abrirCarrinhoHtml({
+      carrinhoCompras: JSON.stringify([wow('wow-1m', '1 mês'), wow('wow-3m', '3 meses'), wow('wow-1m', '1 mês')]),
+    });
+    expect(cards(dom)).toHaveLength(2);
+    expect(qtds(dom)).toEqual(['2', '1']);
+  });
+
+  it('quantidade inválida/enorme é exibida normalizada (1..99) e "+" não passa de 99', () => {
+    const dom = abrirCarrinhoHtml({
+      carrinhoCompras: JSON.stringify([
+        { id: 1, nome: 'A', preco: 1, quantidade: 'abc' },
+        { id: 2, nome: 'B', preco: 1, quantidade: -2 },
+        { id: 3, nome: 'C', preco: 1, quantidade: 500 },
+      ]),
+    });
+    expect(qtds(dom)).toEqual(['1', '1', '99']);
+    dom.window.document.querySelectorAll('button[data-acao="mais"]')[2].click();
+    expect(carrinhoSalvo(dom)[2].quantidade).toBe(99);
+  });
+
+  it('nome com HTML é exibido como texto', () => {
+    const dom = abrirCarrinhoHtml({ carrinhoCompras: JSON.stringify([{ id: 1, nome: '<img src=x onerror=alert(1)>', preco: 1 }]) });
+    expect(dom.window.document.querySelector('.carrinho-item-card img')).toBeNull();
+    expect(dom.window.document.querySelector('.carrinho-item-info h3').textContent).toBe('<img src=x onerror=alert(1)>');
+  });
+});
+
+// ─── FE-11: checkout.html (página real) ───────────────────────────────────────
+
+describe('FE-11 — checkout.html normaliza quantidades e bloqueia mais de 200 unidades', () => {
+  async function checkout(cart, opcoes = {}) {
+    const dom = abrirPaginaReal('checkout.html', { storage: logado({ carrinhoCompras: JSON.stringify(cart) }), ...opcoes });
+    // O jsdom já dispara o DOMContentLoaded sozinho após o parse; disparar de novo duplicaria o
+    // resumo (o handler real soma em totalBruto), então só esperamos o handler terminar.
+    await new Promise((r) => setTimeout(r, 25));
+    return dom;
+  }
+  const grupos = (dom) => JSON.parse(dom.window.eval('JSON.stringify(itensAgrupadosGlobais)'));
+
+  it('quantidade → inteiro 1..99 e o total usa a quantidade normalizada', async () => {
+    const dom = await checkout([
+      { id: 1, nome: 'A', preco: 10, quantidade: 'abc' },
+      { id: 2, nome: 'B', preco: 10, quantidade: -3 },
+      { id: 3, nome: 'C', preco: 10, quantidade: 2.9 },
+      { id: 4, nome: 'D', preco: 1, quantidade: 500 },
+      { id: 5, nome: 'E', preco: 10, quantidade: 0 },
+    ]);
+    expect(grupos(dom).map((g) => g.quantidade)).toEqual([1, 1, 2, 99, 1]);
+    // checkout.html grava em innerText (o jsdom não o implementa e o guarda como propriedade comum)
+    expect(dom.window.document.getElementById('total-resumo').innerText).toBe('R$ 149,00');
+  });
+
+  it('linhas repetidas do mesmo item somam, limitadas a 99', async () => {
+    const dom = await checkout([{ id: 1, nome: 'A', preco: 1, quantidade: 60 }, { id: 1, nome: 'A', preco: 1, quantidade: 60 }]);
+    expect(grupos(dom).map((g) => g.quantidade)).toEqual([99]);
+  });
+
+  it('mais de 200 unidades: alerta amigável e NENHUM fetch ao /orders', async () => {
+    const chamadas = [];
+    const dom = await checkout(
+      [{ id: 1, nome: 'A', preco: 1, quantidade: 99 }, { id: 2, nome: 'B', preco: 1, quantidade: 99 }, { id: 3, nome: 'C', preco: 1, quantidade: 5 }],
+      { fetchImpl: async (url) => { chamadas.push(url); throw new TypeError('x'); } },
+    );
+    const alertas = [];
+    dom.window.alert = (m) => alertas.push(m);
+    await dom.window.eval('finalizarCompra({ preventDefault() {} })');
+    expect(alertas).toHaveLength(1);
+    expect(alertas[0]).toMatch(/203 unidades.*limite é de 200/);
+    expect(chamadas).toEqual([]);
+  });
+
+  it('fluxo real: envia idempotencyKey UUID v4 e, no sucesso, limpa carrinho e chave', async () => {
+    const pedidos = [];
+    const dom = await checkout([{ id: 1, nome: 'A', preco: 10, quantidade: 2 }], {
+      fetchImpl: async (url, opts) => {
+        if (String(url).includes('config.json')) return { ok: true, status: 200, json: async () => ({ apiUrl: 'https://api.test' }) };
+        pedidos.push({ url, body: JSON.parse(opts.body), headers: opts.headers });
+        return { ok: true, status: 202, json: async () => ({ orderId: '<b>ord-1</b>', status: 'PENDENTE' }) };
+      },
+    });
+    await dom.window.eval('finalizarCompra({ preventDefault() {} })');
+
+    expect(pedidos).toHaveLength(1);
+    expect(pedidos[0].url).toBe('https://api.test/orders');
+    expect(pedidos[0].body.idempotencyKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(pedidos[0].body.itens[0]).toMatchObject({ id: 1, quantidade: 2 });
+    expect(pedidos[0].body.metodoPagamento).toBe('cartao');
+    expect(dom.window.localStorage.getItem('carrinhoCompras')).toBeNull();
+    expect(dom.window.sessionStorage.getItem('checkoutIdempotencyKey')).toBeNull();
+    expect(dom.window.sessionStorage.getItem('checkoutEmAndamento')).toBeNull();
+    const modal = dom.window.document.getElementById('modal-sucesso-cartao');
+    expect(modal.classList.contains('ativo')).toBe(true);
+    expect(modal.querySelector('b')).toBeNull(); // orderId do servidor entra como texto
+    expect(modal.textContent).toContain('Protocolo: <b>ord-1</b>');
+  });
+
+  it('503 e depois novo clique: a segunda requisição reutiliza a MESMA chave (página real)', async () => {
+    const chaves = [];
+    const dom = await checkout([{ id: 1, nome: 'A', preco: 10, quantidade: 1 }], {
+      fetchImpl: async (url, opts) => {
+        if (String(url).includes('config.json')) return { ok: true, status: 200, json: async () => ({ apiUrl: 'https://api.test' }) };
+        chaves.push(JSON.parse(opts.body).idempotencyKey);
+        return { ok: false, status: 503, json: async () => ({ message: 'indisponível', orderId: 'o1' }) };
+      },
+    });
+    await dom.window.eval('finalizarCompra({ preventDefault() {} })');
+    await dom.window.eval('finalizarCompra({ preventDefault() {} })');
+    expect(chaves).toHaveLength(2);
+    expect(chaves[1]).toBe(chaves[0]);
+    expect(dom.window.document.getElementById('btn-confirmar').disabled).toBe(false);
+  });
+
+  it('carrinhoCompras corrompido: checkout não quebra, trata como vazio e remove o valor', async () => {
+    const dom = abrirPaginaReal('checkout.html', { storage: logado({ carrinhoCompras: '{quebrado' }) });
+    await dispararDOMContentLoaded(dom);
+    expect(dom.__erros).toEqual([]);
+    expect(dom.window.localStorage.getItem('carrinhoCompras')).toBeNull();
+    expect(dom.window.document.getElementById('lista-resumo').children).toHaveLength(0);
+  });
+});
+
+// ─── FE-12: carrinhoCompras corrompido em cada página/script real ─────────────
+
+describe('FE-12 — carrinhoCompras="{quebrado" não derruba nenhuma página', () => {
+  const RUIM = '{quebrado';
+
+  it('index.html (app.js + dungeon-extras.js): carrega, contador 0 e valor ruim removido', async () => {
+    let dom;
+    expect(() => { dom = abrirPaginaReal('index.html', { storage: logado({ carrinhoCompras: RUIM }) }); }).not.toThrow();
+    await dispararDOMContentLoaded(dom);
+    expect(dom.__erros).toEqual([]);
+    expect(contador(dom)).toBe('0');
+    expect(dom.window.localStorage.getItem('carrinhoCompras')).toBeNull();
+  });
+
+  it('produto.html: carrega sem erro', async () => {
+    let dom;
+    expect(() => { dom = abrirPaginaReal('produto.html', { storage: logado({ carrinhoCompras: RUIM }) }); }).not.toThrow();
+    await dispararDOMContentLoaded(dom);
+    expect(dom.__erros).toEqual([]);
+    expect(dom.window.localStorage.getItem('carrinhoCompras')).toBeNull();
+  });
+
+  it('perfil.html: ficha carrega com "0" na mochila e remove o valor ruim', async () => {
+    const dom = abrirPaginaReal('perfil.html', {
+      storage: logado({ carrinhoCompras: RUIM }),
+      fetchImpl: async (url) => (String(url).includes('config.json')
+        ? { ok: true, status: 200, json: async () => ({ apiUrl: 'https://api.test' }) }
+        : { ok: true, status: 200, json: async () => [] }),
+    });
+    await dispararDOMContentLoaded(dom);
+    expect(dom.__erros).toEqual([]);
+    expect(dom.window.document.getElementById('stat-mochila').textContent).toBe('0');
+    expect(dom.window.localStorage.getItem('carrinhoCompras')).toBeNull();
+  });
+
+  it('carrinho.html (inline + dungeon-extras): mostra a mochila vazia e remove o valor ruim', async () => {
+    const dom = abrirPaginaReal('carrinho.html', { storage: logado({ carrinhoCompras: RUIM }) });
+    await dispararDOMContentLoaded(dom);
+    expect(dom.__erros).toEqual([]);
+    expect(dom.window.document.getElementById('btn-ir-checkout').disabled).toBe(true);
+    expect(dom.window.document.getElementById('lista-carrinho-pagina').textContent).toContain('Tua mochila está vazia');
+    expect(dom.window.localStorage.getItem('carrinhoCompras')).toBeNull();
+  });
+
+  it('carrinho.html com JSON válido que não é array também vira vazio', async () => {
+    const dom = abrirPaginaReal('carrinho.html', { storage: logado({ carrinhoCompras: '{"a":1}' }) });
+    await dispararDOMContentLoaded(dom);
+    expect(dom.__erros).toEqual([]);
+    expect(dom.window.localStorage.getItem('carrinhoCompras')).toBeNull();
+  });
+
+  it('dungeon-extras.js sozinho (com auth.js): contador da mochila trata o valor ruim como vazio', async () => {
+    const dom = criarPagina({
+      html: '<header><div class="header-actions"><a class="dungeon-header-cart-btn" href="#">Mochila</a></div></header><main class="container"></main>',
+      scripts: ['auth.js', 'dungeon-extras.js'],
+      storage: logado({ carrinhoCompras: RUIM }),
+    });
+    const erros = [];
+    dom.window.addEventListener('error', (e) => erros.push(e.message));
+    await dispararDOMContentLoaded(dom);
+    expect(erros).toEqual([]);
+    expect(dom.window.localStorage.getItem('carrinhoCompras')).toBeNull();
+  });
+
+  it('JWT malformado: obterUsuarioLogado() é null e o carrinho continua no storage (index real)', async () => {
+    const dom = abrirPaginaReal('index.html', {
+      storage: { cognitoIdToken: 'abc', cognitoUserEmail: 'u@x.com', carrinhoCompras: CARRINHO },
+    });
+    await dispararDOMContentLoaded(dom);
+    expect(dom.window.eval('obterUsuarioLogado()')).toBeNull();
+    expect(dom.window.localStorage.getItem('carrinhoCompras')).toBe(CARRINHO);
+    expect(dom.window.localStorage.getItem('cognitoIdToken')).toBe('abc');
+  });
+
+  it('JWT malformado no checkout: redireciona ao login sem apagar o carrinho', async () => {
+    const dom = abrirPaginaReal('checkout.html', {
+      storage: { cognitoIdToken: 'a.%%%.c', cognitoUserEmail: 'u@x.com', carrinhoCompras: CARRINHO },
+    });
+    await dispararDOMContentLoaded(dom);
+    expect(dom.window.localStorage.getItem('carrinhoCompras')).toBe(CARRINHO);
+  });
+});
+
+// ─── FE-15: login.html mostra mensagens amigáveis ─────────────────────────────
+
+describe('FE-15 — login.html (código real) nunca mostra erro técnico do Cognito', () => {
+  async function tentarLogin(respostaCognito) {
+    const dom = abrirPaginaReal('login.html', {
+      fetchImpl: async (url) => (String(url).includes('config.json')
+        ? { ok: true, status: 200, json: async () => ({ region: 'us-east-1', clientId: 'c' }) }
+        : respostaCognito()),
+    });
+    dom.window.document.getElementById('auth-email').value = 'a@b.com';
+    dom.window.document.getElementById('auth-senha').value = 'Senha123';
+    await dom.window.eval('enviarAuth({ preventDefault() {} })');
+    const erro = dom.window.document.getElementById('auth-erro');
+    return { dom, texto: erro.textContent, visivel: erro.style.display === 'block' };
+  }
+
+  it('resposta não-JSON do Cognito → mensagem amigável', async () => {
+    const { texto, visivel, dom } = await tentarLogin(() => ({
+      ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token < in JSON at position 0'); },
+    }));
+    expect(visivel).toBe(true);
+    expect(texto).toMatch(/Não foi possível concluir a operação/);
+    expect(texto).not.toMatch(/Unexpected|JSON|SyntaxError/);
+    expect(dom.window.localStorage.getItem('cognitoIdToken')).toBeNull();
+  });
+
+  it('NEW_PASSWORD_REQUIRED sem AuthenticationResult → mensagem amigável', async () => {
+    const { texto, visivel, dom } = await tentarLogin(() => ({
+      ok: true, status: 200, json: async () => ({ ChallengeName: 'NEW_PASSWORD_REQUIRED', Session: 'abc' }),
+    }));
+    expect(visivel).toBe(true);
+    expect(texto).toMatch(/etapa extra de verificação/);
+    expect(texto).not.toMatch(/NEW_PASSWORD_REQUIRED|Cannot read|undefined|TypeError/);
+    expect(dom.window.localStorage.getItem('cognitoIdToken')).toBeNull();
+  });
+
+  it('login com senha errada continua com a mensagem traduzida', async () => {
+    const { texto } = await tentarLogin(() => ({
+      ok: false, status: 400, json: async () => ({ message: 'Incorrect username or password.' }),
+    }));
+    expect(texto).toBe('E-mail ou senha incorretos.');
   });
 });

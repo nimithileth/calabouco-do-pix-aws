@@ -1037,6 +1037,26 @@
         return div.innerHTML;
     }
 
+    // Carrinho salvo, com JSON corrompido/não-array tratado como vazio (e removido do storage)
+    // por lerCarrinhoSalvo() de auth.js, que é carregado antes deste script.
+    function lerCarrinhoSeguro() {
+        return typeof lerCarrinhoSalvo === "function" ? lerCarrinhoSalvo() : [];
+    }
+
+    // Lê JSON de uma chave; valor corrompido ou de tipo inesperado vira `padrao` e é removido.
+    function lerJsonSeguro(chave, padrao, validar) {
+        const bruto = localStorage.getItem(chave);
+        if (bruto === null) return padrao;
+        try {
+            const dados = JSON.parse(bruto);
+            if (validar(dados)) return dados;
+        } catch (e) {
+            console.error(chave + " corrompido no localStorage; tratado como vazio.");
+        }
+        localStorage.removeItem(chave);
+        return padrao;
+    }
+
     function estaLogado() {
         if (typeof obterUsuarioLogado === "function") {
             return Boolean(obterUsuarioLogado());
@@ -1081,14 +1101,10 @@
 
         const chaves = ["carrinhoCompras", "carrinho", "cart"];
         for (const chave of chaves) {
-            try {
-                const raw = localStorage.getItem(chave);
-                if (!raw) continue;
-                const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed) && parsed.length > 0) {
-                    return somarListaCarrinho(parsed);
-                }
-            } catch (e) {}
+            const lista = chave === "carrinhoCompras"
+                ? lerCarrinhoSeguro()
+                : lerJsonSeguro(chave, [], Array.isArray); // chaves legadas
+            if (lista.length > 0) return somarListaCarrinho(lista);
         }
 
         return Array.isArray(window.carrinho) ? window.carrinho.length : 0;
@@ -1551,16 +1567,10 @@
             linkAuth.textContent = "Sair";
             linkAuth.onclick = (ev) => {
                 ev.preventDefault();
-                if (typeof logoutUsuario === "function") {
-                    logoutUsuario();
-                } else {
-                    localStorage.removeItem("cognitoIdToken");
-                    localStorage.removeItem("cognitoAccessToken");
-                    localStorage.removeItem("cognitoRefreshToken");
-                    localStorage.removeItem("cognitoUserEmail");
-                }
-                limparCarrinhoSemAutorizacao();
-                window.location.href = "index.html";
+                // Mesma função do botão "Sair" do auth.js (única fonte da lista de chaves que o
+                // logout apaga: sessão, carrinho, perfil, histórico e chaves do checkout).
+                // Todas as páginas que carregam este script carregam auth.js antes.
+                sairDaConta();
             };
         } else {
             linkAuth.href = "login.html";
@@ -2242,10 +2252,10 @@
 
         btnConfirmar.addEventListener("click", () => {
             if (!exigirContaOuRedirecionar()) return;
-            const itens = JSON.parse(localStorage.getItem("carrinhoCompras") || "[]");
+            const itens = lerCarrinhoSeguro();
             if (itens.length === 0) return;
             const total = itens.reduce((acc, it) => acc + Number(it.preco ?? it.price ?? 0), 0);
-            const historico = JSON.parse(localStorage.getItem("calabouco_historico") || "[]");
+            const historico = lerJsonSeguro("calabouco_historico", [], Array.isArray);
             historico.unshift({
                 data: new Date().toLocaleDateString("pt-BR"),
                 itens: itens.length,

@@ -60,18 +60,40 @@
         </div>
     </main>
 
+    <script src="auth.js"></script>
     <script src="dungeon-extras.js"></script>
     <script>
         (function () {
             const CHAVE_CARRINHO = 'carrinhoCompras';
 
+            // JSON corrompido ou que não seja array = carrinho vazio; o valor ruim é removido do
+            // storage para não derrubar esta nem as outras páginas. Só objetos são aceitos.
+            // (auth.js tem lerCarrinhoSalvo/normalizarQuantidade equivalentes; esta página mantém
+            // cópias locais para funcionar mesmo sem ele.)
             function lerCarrinho() {
                 try {
                     const dados = JSON.parse(localStorage.getItem(CHAVE_CARRINHO) || '[]');
-                    return Array.isArray(dados) ? dados : [];
+                    if (Array.isArray(dados)) {
+                        return dados.filter(i => i && typeof i === 'object' && !Array.isArray(i));
+                    }
                 } catch (e) {
-                    return [];
+                    console.error('carrinhoCompras corrompido no localStorage; tratado como vazio.');
                 }
+                localStorage.removeItem(CHAVE_CARRINHO);
+                return [];
+            }
+
+            // Inteiro entre 1 e 99 (limite por item do servidor); NaN/negativo/0 → 1.
+            function normalizarQtd(valor) {
+                const n = Math.floor(Number(valor));
+                if (!Number.isFinite(n) || n < 1) return 1;
+                return Math.min(n, 99);
+            }
+
+            function escaparHtml(valor) {
+                return String(valor).replace(/[&<>"']/g, c => ({
+                    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+                }[c]));
             }
 
             function salvarCarrinho(lista) {
@@ -112,12 +134,14 @@
                     const nome = item.nome || 'Relíquia Misteriosa';
                     const plano = item.planoLabel || item.plano || '';
                     const preco = Number(item.preco ?? 0);
-                    const qtd = Number(item.quantidade || 1);
-                    const existente = agrupados.find(g => g.nome === nome && g.plano === plano);
+                    const qtd = normalizarQtd(item.quantidade);
+                    // Agrupa por ID + plano (não por nome: produtos diferentes podem ter o mesmo nome).
+                    const chave = `${item.id !== undefined && item.id !== null ? item.id : 'nome:' + nome}|${item.planoId || plano}`;
+                    const existente = agrupados.find(g => g.chave === chave);
                     if (existente) {
-                        existente.qtd += qtd;
+                        existente.qtd = normalizarQtd(existente.qtd + qtd);
                     } else {
-                        agrupados.push({ nome, plano, preco, qtd, raw: item, idx });
+                        agrupados.push({ chave, nome, plano, preco, qtd, raw: item, idx });
                     }
                 });
 
@@ -128,9 +152,9 @@
                     return `
                         <div class="carrinho-item-card">
                             <div class="carrinho-item-info">
-                                <h3>${item.nome}</h3>
+                                <h3>${escaparHtml(item.nome)}</h3>
                                 <div class="carrinho-item-meta">
-                                    ${item.plano ? `Plano: <strong>${item.plano}</strong> &bull; ` : ''}
+                                    ${item.plano ? `Plano: <strong>${escaparHtml(item.plano)}</strong> &bull; ` : ''}
                                     Valor unitário: ${formatarBRL(item.preco)}
                                 </div>
                             </div>
@@ -157,7 +181,7 @@
                         const alvo = agrupados[i];
                         if (!alvo) return;
 
-                        if (acao === 'mais') alvo.qtd += 1;
+                        if (acao === 'mais') alvo.qtd = Math.min(alvo.qtd + 1, 99);
                         if (acao === 'menos') alvo.qtd -= 1;
                         if (acao === 'remover') alvo.qtd = 0;
 

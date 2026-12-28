@@ -2,11 +2,40 @@
 let produtosGlobais = [];
 
 // Carrinho só existe enquanto houver sessão ativa; sem login fica zerado
+// lerCarrinhoSalvo (auth.js) trata JSON corrompido / não-array como carrinho vazio.
 let carrinho = (typeof obterUsuarioLogado === 'function' && obterUsuarioLogado())
-    ? (JSON.parse(localStorage.getItem('carrinhoCompras')) || [])
+    ? lerCarrinhoSalvo()
     : [];
 
 window.carrinho = carrinho;
+
+// O localStorage é a fonte da verdade do carrinho: outra aba pode ter adicionado, removido ou
+// finalizado a compra depois que esta aba carregou. Toda mutação começa relendo o storage, para
+// não gravar de volta uma cópia velha que ressuscitaria itens já comprados.
+function sincronizarCarrinhoComStorage() {
+    if (typeof obterUsuarioLogado === 'function' && obterUsuarioLogado()) {
+        carrinho = lerCarrinhoSalvo();
+    }
+    window.carrinho = carrinho;
+}
+
+// Identifica a "linha" do carrinho de forma estável entre abas (o índice pode ter mudado).
+function chaveLinhaCarrinho(item) {
+    return [item.tipo || 'jogo', item.id, item.planoId || ''].join('|');
+}
+
+// Outra aba mexeu no carrinho (ou fez logout): relê e redesenha esta aba.
+window.addEventListener('storage', (e) => {
+    if (e.key !== null && e.key !== 'carrinhoCompras') return; // key === null: storage.clear()
+    if (typeof obterUsuarioLogado === 'function' && obterUsuarioLogado()) {
+        carrinho = lerCarrinhoSalvo();
+    } else {
+        // Sem sessão válida o carrinho em memória fica vazio; o storage não é tocado aqui
+        // (token expirado preserva o carrinho salvo).
+        carrinho = [];
+    }
+    atualizarCarrinhoHTML();
+});
 
 function exigirContaParaAcao(mensagem) {
     if (typeof obterUsuarioLogado === 'function' && obterUsuarioLogado()) {
@@ -36,7 +65,7 @@ function persistirCarrinhoAtivo() {
 // Total de unidades no carrinho (soma das quantidades, não o número de linhas)
 function contarUnidadesCarrinho() {
     if (!Array.isArray(carrinho)) return 0;
-    return carrinho.reduce((acc, item) => acc + (Number(item.quantidade) || 1), 0);
+    return carrinho.reduce((acc, item) => acc + normalizarQuantidade(item.quantidade), 0);
 }
 
 function sincronizarMochilaCabecalho() {
@@ -221,6 +250,7 @@ function renderizarSecaoDLCs(produto) {
 function adicionarDLCAoCarrinho(produtoId, dlcId) {
     if (!exigirContaParaAcao('A porta só abre pra quem tem registro na guilda. Faz teu login primeiro.')) return;
 
+    sincronizarCarrinhoComStorage();
     const produto = produtosGlobais.find(p => p.id === produtoId);
     if (!produto || !produto.dlcs) return;
 
@@ -231,7 +261,7 @@ function adicionarDLCAoCarrinho(produtoId, dlcId) {
     const idDlc = `${produtoId}-${dlcId}`;
     const existente = carrinho.find(i => i.tipo === 'dlc' && i.id === idDlc);
     if (existente) {
-        existente.quantidade = (existente.quantidade || 1) + 1;
+        existente.quantidade = normalizarQuantidade((existente.quantidade || 1) + 1);
     } else {
         carrinho.push({
             id: idDlc,
@@ -304,6 +334,7 @@ function selecionarPlano(produtoId, planoId) {
 function adicionarAssinaturaAoCarrinho(produtoId) {
     if (!exigirContaParaAcao('A porta só abre pra quem tem registro na guilda. Faz teu login primeiro.')) return;
 
+    sincronizarCarrinhoComStorage();
     const produto = produtosGlobais.find(p => p.id === produtoId);
     if (!produto) return;
 
@@ -318,7 +349,7 @@ function adicionarAssinaturaAoCarrinho(produtoId) {
         i.tipo === 'assinatura' && i.id === produto.id && i.planoId === planoSelecionado.id
     );
     if (existente) {
-        existente.quantidade = (existente.quantidade || 1) + 1;
+        existente.quantidade = normalizarQuantidade((existente.quantidade || 1) + 1);
     } else {
         carrinho.push({
             id: produto.id,
@@ -344,13 +375,14 @@ function adicionarAssinaturaAoCarrinho(produtoId) {
 function adicionarAoCarrinho(idProduto) {
     if (!exigirContaParaAcao('A porta só abre pra quem tem registro na guilda. Faz teu login primeiro.')) return;
 
+    sincronizarCarrinhoComStorage();
     const produto = produtosGlobais.find(p => p.id === idProduto);
     if (!produto) return;
 
     // Incrementa quantidade se o item já estiver no carrinho (mesmo id, mesmo tipo)
     const existente = carrinho.find(p => p.id === produto.id && p.tipo !== 'dlc' && p.tipo !== 'assinatura');
     if (existente) {
-        existente.quantidade = (existente.quantidade || 1) + 1;
+        existente.quantidade = normalizarQuantidade((existente.quantidade || 1) + 1);
     } else {
         carrinho.push({ ...produto, quantidade: 1 });
     }
@@ -378,7 +410,7 @@ function atualizarCarrinhoHTML() {
     } else {
         carrinho.forEach((item, index) => {
             // Total considera a quantidade da linha (itens repetidos são agrupados em uma linha)
-            const qtd = item.quantidade || 1;
+            const qtd = normalizarQuantidade(item.quantidade);
             const subtotal = item.preco * qtd;
             total += subtotal;
             const qtdLabel = qtd > 1 ? ` (x${qtd})` : '';
@@ -403,8 +435,19 @@ function atualizarCarrinhoHTML() {
 function removerDoCarrinho(index) {
     if (!exigirContaParaAcao('A porta só abre pra quem tem registro na guilda. Faz teu login primeiro.')) return;
 
+    // O índice vem do que esta aba desenhou; se outra aba mudou o carrinho, localiza a MESMA
+    // linha no storage em vez de remover o que por acaso ocupa esse índice agora.
+    const alvo = carrinho[index];
+    if (!alvo) return;
+    sincronizarCarrinhoComStorage();
+    const chave = chaveLinhaCarrinho(alvo);
+    index = carrinho.findIndex(i => chaveLinhaCarrinho(i) === chave);
     const item = carrinho[index];
-    if (!item) return;
+    if (!item) {
+        // Linha já foi removida/comprada em outra aba: só atualiza a tela.
+        atualizarCarrinhoHTML();
+        return;
+    }
     // Linhas agrupadas (quantidade > 1) perdem uma unidade; a linha só sai ao chegar em 1.
     if ((item.quantidade || 1) > 1) {
         item.quantidade -= 1;
@@ -418,27 +461,67 @@ function removerDoCarrinho(index) {
 // Reflete o estado do carrinho lateral no <body>: com o carrinho aberto, o CSS esconde o
 // widget do Oráculo (que ficava por cima do rodapé e dos botões do carrinho) e a janela
 // do chat é fechada, para não reaparecer aberta quando o carrinho fechar.
+function carrinhoEstaAberto() {
+    const lateral = document.getElementById('carrinho-lateral');
+    return Boolean(lateral && lateral.classList.contains('ativo'));
+}
+
 function sincronizarEstadoCarrinho() {
-    const aberto = document.getElementById('carrinho-lateral').classList.contains('ativo');
+    const aberto = carrinhoEstaAberto();
     document.body.classList.toggle('carrinho-aberto', aberto);
+    // Acessibilidade: o painel fechado sai da árvore de acessibilidade e os botões que o abrem
+    // informam o estado.
+    const lateral = document.getElementById('carrinho-lateral');
+    if (lateral) lateral.setAttribute('aria-hidden', String(!aberto));
+    document.querySelectorAll('.btn-abrir-carrinho').forEach(btn => {
+        btn.setAttribute('aria-expanded', String(aberto));
+    });
     if (aberto && typeof fecharChat === 'function') fecharChat();
 }
 
+// Elemento que tinha o foco quando o carrinho abriu: recebe o foco de volta ao fechar.
+let elementoQueAbriuCarrinho = null;
+
 function abrirCarrinho() {
-    document.getElementById('carrinho-lateral').classList.add('ativo');
-    document.getElementById('overlay').classList.add('ativo');
+    const lateral = document.getElementById('carrinho-lateral');
+    const overlay = document.getElementById('overlay');
+    if (!carrinhoEstaAberto()) {
+        const ativo = document.activeElement;
+        elementoQueAbriuCarrinho = (ativo && ativo !== document.body) ? ativo : null;
+    }
+    lateral.classList.add('ativo');
+    if (overlay) overlay.classList.add('ativo');
     sincronizarEstadoCarrinho();
+    // Foco no botão de fechar (✖), para teclado e leitor de tela entrarem no painel.
+    const btnFechar = lateral.querySelector('.btn-fechar');
+    if (btnFechar) btnFechar.focus();
+}
+
+function fecharCarrinho() {
+    const lateral = document.getElementById('carrinho-lateral');
+    const overlay = document.getElementById('overlay');
+    if (!lateral) return;
+    lateral.classList.remove('ativo');
+    if (overlay) overlay.classList.remove('ativo');
+    sincronizarEstadoCarrinho();
+    const alvo = elementoQueAbriuCarrinho;
+    elementoQueAbriuCarrinho = null;
+    if (alvo && alvo.isConnected && typeof alvo.focus === 'function') alvo.focus();
 }
 
 function toggleCarrinho() {
-    document.getElementById('carrinho-lateral').classList.toggle('ativo');
-    document.getElementById('overlay').classList.toggle('ativo');
-    sincronizarEstadoCarrinho();
+    if (carrinhoEstaAberto()) fecharCarrinho();
+    else abrirCarrinho();
 }
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && carrinhoEstaAberto()) fecharCarrinho();
+});
 
 function iniciarCheckout() {
     if (!exigirContaParaAcao('A porta só abre pra quem tem registro na guilda. Faz teu login primeiro.')) return;
 
+    sincronizarCarrinhoComStorage();
     if (carrinho.length === 0) {
         alert('Adicione pelo menos um RPG ao grimório antes de finalizar!');
         return;

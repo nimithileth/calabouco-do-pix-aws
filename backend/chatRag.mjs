@@ -29,17 +29,41 @@ const TOP_K = 5;
 
 const STORE_URL = "https://d3eiz2ykv9d06r.cloudfront.net";
 
-// Regex para remover resíduos de ID interno do texto gerado pelo modelo
-// Remove "(id=4)", "(ID: 18)", "id=4" soltos — mas preserva "/produto.html?id=4"
-const ID_RESIDUE_RE = /(?<![/?=])\s*\(?\s*[Ii][Dd]\s*[:=]?\s*\d+\s*\)?(?!\d)/g;
+// Resíduos de ID interno no texto do modelo. Só casa o padrão real, com fronteira de palavra:
+//  - entre parênteses, separador opcional: "(id=4)", "(ID: 18)", "(id 4)"
+//  - solto, separador ":" ou "=" obrigatório: "id=4", "ID: 18"
+// Não casa "Android 12", "Bid 3", "id Software", "Idade", "ideia", "Ids" nem "/produto.html?id=4".
+const ID_RESIDUE_RE = /\s*\(\s*id\s*[:=]?\s*\d+\s*\)|(?:\s+|(?<![\w/?&#=.-]))id\s*[:=]\s*\d+(?!\w)/gi;
 
 const PRICE_SORT_PATTERNS = {
     cheapest: /mais?\s+barat|menor\s+pre[cç]|mais?\s+em\s+conta|barato|preço\s+mais\s+baixo/i,
-    expensive: /mais?\s+car[ao]|maior\s+pre[cç]|preço\s+mais\s+alto/i,
-    // Um único grupo de captura (o valor), aceitando decimais com vírgula ou ponto.
-    // Antes, "abaixo de" não capturava número e o limite virava NaN.
-    under: /(?:abaixo\s+de|até|menos\s+de)\s*R?\$?\s*(\d+(?:[.,]\d{1,2})?)/i,
+    // "mais caro(s)/cara(s)" com fronteira final: não casa "mais características/caracteres".
+    expensive: /mais?\s+car[ao]s?(?![\p{L}])|maior\s+pre[cç]o|pre[cç]o\s+mais\s+alto/iu,
 };
+
+// Limite de preço ("abaixo de", "até", "menos de"). Só vale com indicação monetária:
+// "R$" antes do número, "reais"/"real" depois, ou "abaixo de N" sem unidade não monetária.
+// "até 4 jogadores", "menos de 10 horas" e "até o fim" não casam.
+// Aceita decimais com vírgula ou ponto; o grupo 1 é sempre o valor.
+const NUM = String.raw`(\d+(?:[.,]\d{1,2})?)(?![.,]?\d)`;
+const GATILHO = String.raw`(?<![\p{L}\d])(?:abaixo\s+de|at[eé]|menos\s+de)\s*`;
+const UNIDADES_NAO_MONETARIAS = "jogadores?|pessoas?|horas?|hrs?|h|players?|amigos?|anos?|dias?|minutos?|min|jogos?|gb|mb|%";
+const UNDER_PATTERNS = [
+    new RegExp(`${GATILHO}R\\$\\s*${NUM}`, "iu"),
+    new RegExp(`${GATILHO}${NUM}\\s*rea(?:is|l)(?![\\p{L}])`, "iu"),
+    new RegExp(`(?<![\\p{L}\\d])abaixo\\s+de\\s*${NUM}(?!\\s*(?:${UNIDADES_NAO_MONETARIAS})(?![\\p{L}]))`, "iu"),
+];
+
+/** Extrai o limite monetário de frases como "até R$ 59,90"; null se não houver. */
+export function extractPriceLimit(query) {
+    for (const re of UNDER_PATTERNS) {
+        const m = re.exec(query);
+        if (m) return parseFloat(m[1].replace(",", "."));
+    }
+    return null;
+}
+
+export { PRICE_SORT_PATTERNS };
 
 let catalogEmbeddings = null;
 function getEmbeddings() {
@@ -141,9 +165,8 @@ function detectPriceIntent(query, allProducts) {
             note: buildExtremeNote("CARO", sorted),
         };
     }
-    const underMatch = query.match(PRICE_SORT_PATTERNS.under);
-    if (underMatch) {
-        const limit = parseFloat((underMatch[1] || '0').replace(',', '.'));
+    const limit = extractPriceLimit(query);
+    if (limit !== null) {
         const filtered = withPrice
             .filter((p) => p.effectivePrice <= limit)
             .sort((a, b) => a.effectivePrice - b.effectivePrice);
@@ -233,7 +256,7 @@ function validateResponse(text, allProducts) {
  * Remove resíduos de ID interno do texto gerado pelo modelo.
  * Preserva IDs dentro de URLs (/produto.html?id=N).
  */
-function stripInternalIds(text) {
+export function stripInternalIds(text) {
     return text.replace(ID_RESIDUE_RE, "").replace(/\s{2,}/g, " ").trim();
 }
 
@@ -277,16 +300,22 @@ export const handler = async (event) => {
         return { statusCode: 400, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify({ message: "JSON inválido." }) };
     }
 
+    // "null", número, string JSON e array são JSON válido, mas não são um objeto de pedido.
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return { statusCode: 400, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify({ message: "Body inválido." }) };
+    }
+
     const { message, history = [] } = body;
 
-    if (!message || typeof message !== "string" || message.trim().length === 0) {
+    // Sanitiza ANTES de validar: mensagem só com espaços/caracteres de controle conta como vazia.
+    const sanitized = typeof message === "string" ? message.replace(/[\x00-\x1F\x7F]/g, "").trim() : "";
+
+    if (sanitized.length === 0) {
         return { statusCode: 400, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify({ message: "Campo 'message' é obrigatório." }) };
     }
-    if (message.length > 500) {
+    if (sanitized.length > 500) {
         return { statusCode: 400, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify({ message: "Mensagem não pode ter mais de 500 caracteres." }) };
     }
-
-    const sanitized = message.replace(/[\x00-\x1F\x7F]/g, "").trim();
 
     const truncatedHistory = sanitizarHistorico(history);
 

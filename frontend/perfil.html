@@ -256,7 +256,8 @@
             });
 
             // Lê apenas a chave canônica do carrinho — sem fallback para chaves legadas
-            const carrinho = JSON.parse(localStorage.getItem('carrinhoCompras') || '[]');
+            // lerCarrinhoSalvo (auth.js): JSON corrompido / não-array = carrinho vazio, sem quebrar a ficha.
+            const carrinho = lerCarrinhoSalvo();
             document.getElementById('stat-mochila').textContent = carrinho.length;
 
             const histBox = document.getElementById('historico-pedidos-box');

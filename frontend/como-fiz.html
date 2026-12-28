@@ -158,7 +158,7 @@
             <p style="margin-top: 10px;">
                 Toda a infraestrutura é definida como código em
                 <strong>AWS CDK TypeScript</strong> — nenhum recurso criado manualmente no console.
-                377 testes automatizados (infra + backend + frontend) garantem que nada quebra a cada push.
+                621 testes automatizados (infra + backend + frontend) garantem que nada quebra a cada push.
             </p>
             <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
                 <span class="cmf-tag">Node.js 22</span>
@@ -166,7 +166,7 @@
                 <span class="cmf-tag">TypeScript</span>
                 <span class="cmf-tag">Amazon Bedrock</span>
                 <span class="cmf-tag">GitHub Actions</span>
-                <span class="cmf-tag">Jest 377 testes</span>
+                <span class="cmf-tag">Jest 621 testes</span>
             </div>
         </div>
 
@@ -207,7 +207,7 @@ Navegador ──▶ CloudFront (OAC) ──▶ S3 (front-end estático)
                 </div>
                 <div class="cmf-card">
                     <strong>API Gateway HTTP</strong>
-                    8 rotas. CORS restrito via parâmetro CDK — só o domínio
+                    6 rotas. CORS restrito via parâmetro CDK — só o domínio
                     CloudFront. Authorizer JWT Cognito nas rotas de pedidos.
                 </div>
                 <div class="cmf-card">
@@ -236,9 +236,11 @@ Navegador ──▶ CloudFront (OAC) ──▶ S3 (front-end estático)
                 </div>
                 <div class="cmf-card">
                     <strong>CloudWatch + SNS + Budget</strong>
-                    6 alarmes (DLQ, 2 Lambdas de pedidos, 2 Lambdas de IA,
-                    5xx API). Alertas por e-mail via SNS. Budget mensal
-                    configurável com avisos a 80% e 100%.
+                    7 alarmes (DLQ, 2 Lambdas de pedidos, 2 Lambdas de IA,
+                    5xx da API com a métrica <code>5xx</code> do HTTP API e volume de
+                    invocações do chat). Alertas por e-mail via SNS. Budget mensal
+                    configurável com avisos a 80% e 100% do gasto e 100% da previsão;
+                    só alerta, não bloqueia gastos.
                 </div>
                 <div class="cmf-card">
                     <strong>Validação server-side</strong>
@@ -270,10 +272,10 @@ Navegador ──▶ CloudFront (OAC) ──▶ S3 (front-end estático)
                 </div>
                 <div class="cmf-card">
                     <strong>Throttling no API Gateway</strong>
-                    O stage <code>$default</code> é criado explicitamente com
-                    <code>rateLimit: 50 req/s</code> e <code>burstLimit: 100</code>.
-                    Sem isso, um burst protegeria diretamente ao Bedrock, podendo
-                    gerar custo descontrolado.
+                    O stage <code>$default</code> tem limite padrão de
+                    <code>50 req/s</code> (burst 100) e limites menores nas rotas que
+                    chamam o Bedrock (<code>/chat</code> e <code>/search</code>). O limite
+                    vale por rota para todos os clientes somados, não por IP.
                 </div>
                 <div class="cmf-card">
                     <strong>ALLOW_AUTO_CONFIRM controlado por env</strong>
@@ -284,18 +286,21 @@ Navegador ──▶ CloudFront (OAC) ──▶ S3 (front-end estático)
                 <div class="cmf-card">
                     <strong>Validação de payload em createOrder</strong>
                     Array <code>itens</code> rejeitado (HTTP 400) se tiver mais de 50
-                    entradas. Quantidade sanitizada para o intervalo [1, 99] com
+                    entradas ou mais de 200 unidades no total. Quantidade sanitizada para
+                    o intervalo [1, 99] com
                     <code>Math.max(1, Math.min(99, Math.floor(...)))</code> — sem
-                    negativos, zero ou valores absurdos.
+                    negativos, zero ou valores absurdos. Carrinho e checkout aplicam a
+                    mesma regra, então o total exibido é o total cobrado.
                 </div>
                 <div class="cmf-card">
                     <strong>Expiração de JWT no frontend</strong>
                     <code>obterUsuarioLogado()</code> decodifica o payload do token
                     com <code>atob</code> e verifica o campo <code>exp</code>, evitando
                     erros 401 silenciosos no checkout. Token expirado ou malformado
-                    retorna <code>null</code>. Só o logout (ou a ausência total de
-                    token) apaga o carrinho: quem passa mais de 1 h com a loja aberta
-                    não perde os itens e os recupera ao logar de novo.
+                    retorna <code>null</code> sem apagar nada. Só o logout apaga o
+                    carrinho: quem passa mais de 1 h com a loja aberta não perde os itens
+                    e os recupera ao logar de novo. O logout também remove o perfil e o
+                    histórico locais, e os dois botões "Sair" usam a mesma função.
                 </div>
                 <div class="cmf-card">
                     <strong>Redirect pós-login seguro</strong>
@@ -311,10 +316,29 @@ Navegador ──▶ CloudFront (OAC) ──▶ S3 (front-end estático)
                 </div>
                 <div class="cmf-card">
                     <strong>Markdown seguro no chat (anti-XSS)</strong>
-                    <code>renderMarkdownSafe()</code> escapa HTML antes de qualquer
-                    substituição Markdown. Links exigem esquema <code>https?://</code>.
-                    URLs de produto soltas (fallback do modelo) viram
-                    <em>"Ver página do jogo"</em> em vez de expor a URL crua.
+                    <code>renderMarkdownSafe()</code> monta a resposta do Oráculo com nós
+                    DOM (<code>createElement</code> + <code>textContent</code>), sem
+                    <code>innerHTML</code>. Toda URL passa por <code>new URL()</code> e só
+                    <code>http:</code>/<code>https:</code> viram link. URLs de produto soltas
+                    viram <em>"Ver página do jogo"</em>. A versão antiga aplicava regex
+                    sobre HTML já gerado, e uma URL solta dentro de um link injetava
+                    <code>onmouseover</code>.
+                </div>
+                <div class="cmf-card">
+                    <strong>Checkout sem pedido duplicado</strong>
+                    Cada tentativa de pedido envia uma <code>idempotencyKey</code> (UUID)
+                    que vira o <code>orderId</code>. Depois de timeout, 503 ou resposta sem
+                    JSON, o reenvio usa a mesma chave e o servidor devolve o mesmo pedido.
+                    Se o EventBridge falhar (inclusive com <code>FailedEntryCount</code>), a
+                    API responde 503 em vez de fingir sucesso. Pedido limitado a 200
+                    unidades, com totais em centavos.
+                </div>
+                <div class="cmf-card">
+                    <strong>Proteção de custo do Bedrock</strong>
+                    <code>POST /chat</code> limitado a 2 req/s (burst 5) e
+                    <code>GET /search</code> a 5 req/s (burst 10), com concorrência
+                    reservada de 3 nas Lambdas de IA e alarme de mais de 300 invocações do
+                    chat em 5 minutos. O Budget só alerta: não bloqueia gastos.
                 </div>
                 <div class="cmf-card">
                     <strong>Log sanitizado em getOrders</strong>
@@ -487,24 +511,31 @@ Lambda chatRag
         <div class="cmf-section">
             <h2>Testes automatizados e documentação</h2>
             <p>
-                O projeto tem <strong>377 testes</strong> distribuídos em três suites
+                O projeto tem <strong>621 testes</strong> distribuídos em três suites
                 independentes, todos rodando no GitHub Actions a cada push ou pull
                 request para <code>main</code>:
             </p>
             <ul style="margin-top: 10px;">
                 <li>
-                    <strong>Infra CDK (62 testes):</strong> valida cada recurso da stack
+                    <strong>Infra CDK (75 testes):</strong> valida cada recurso da stack
                     CloudFormation sintetizada — tabelas (com PITR), filas, Lambdas,
-                    stage <code>$default</code> com throttling, IAM Bedrock restrito
+                    stage <code>$default</code> com throttling padrão e por rota,
+                    concorrência reservada das Lambdas de IA, asset do frontend sem
+                    <code>__tests__</code>, alarme 5xx com a métrica <code>5xx</code> do
+                    HTTP API, exatamente 7 alarmes, IAM Bedrock restrito
                     por ARN de modelo, <code>ALLOW_AUTO_CONFIRM</code> na env da Lambda
                     Cognito, timeout explícito em <code>createOrder</code> e em
                     <code>processOrder</code> (29 s, abaixo do visibilityTimeout da fila),
                     ResponseHeadersPolicy, alarmes, budget e Outputs.
                 </li>
                 <li>
-                    <strong>Backend (163 testes):</strong> testes unitários com mocks do
+                    <strong>Backend (257 testes):</strong> testes unitários com mocks do
                     AWS SDK para todas as 7 Lambdas — incluindo 401 em createOrder quando
-                    o JWT não traz e-mail, sanitização de quantidade
+                    o JWT não traz e-mail, 503 quando o EventBridge falha (inclusive com
+                    <code>FailedEntryCount</code>), <code>idempotencyKey</code>, teto de 200
+                    unidades, PIX calculado em centavos, paginação em getOrders, body
+                    <code>null</code> e entrada vazia no chat e na busca, regex de preço que
+                    ignora "até 4 jogadores", sanitização de quantidade
                     (negativa, zero, muito alta), limite de 50 itens, validação de
                     <code>metodoPagamento</code> e precificação de DLC e assinatura pelo
                     catálogo em createOrder (preço adulterado ignorado, DLC/plano
@@ -518,19 +549,25 @@ Lambda chatRag
                     (inclusive os <code>planos</code> do WoW).
                 </li>
                 <li>
-                    <strong>Frontend (152 testes):</strong> lógica de auth (JWT válido,
-                    expirado e malformado, no <code>auth.js</code> real), e-mail do header
+                    <strong>Frontend (289 testes):</strong> lógica de auth (JWT válido,
+                    expirado e malformado, no <code>auth.js</code> real, que não usa mais
+                    cópias das funções), mensagens amigáveis de login, logout completo pelos
+                    dois botões "Sair", e-mail do header
                     renderizado como texto (sem XSS), carrinho com
                     total/rótulo por quantidade e deduplicação de DLC/assinatura, remoção
-                    que decrementa a quantidade, um objeto por item ao usar +/- na página
-                    do carrinho, trava de duplo envio no checkout, carrinho
+                    que decrementa a quantidade, agrupamento por id + plano na página
+                    do carrinho, releitura do carrinho entre abas, carrinho corrompido
+                    sem derrubar a página, Escape e foco no carrinho lateral, trava de
+                    duplo envio e <code>idempotencyKey</code> no checkout (reaproveitada após
+                    503, timeout ou resposta sem JSON; 401 → login), carrinho
                     preservado quando a sessão expira, destino seguro do redirect do login,
                     mapeamento da busca para o catálogo (WoW), carrinho sem cupom,
                     fallback "Sem nota", payload do checkout com
                     <code>dlcId</code>/<code>planoId</code>,
                     <code>renderMarkdownSafe</code> (negrito, itálico, links Markdown com
                     <code>rel="noopener noreferrer"</code>, URL solta → "Ver página do
-                    jogo", escape XSS, bloqueio de <code>javascript:</code>), GEO
+                    jogo", payload que injetava <code>onmouseover</code> sem efeito,
+                    bloqueio de <code>javascript:</code> e <code>data:</code>), GEO
                     (robots.txt, sitemap, llms.txt, JSON-LD, og:image) e identidade
                     visual (logo, widget de chat).
                 </li>

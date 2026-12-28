@@ -1026,7 +1026,11 @@ header h1 a {
 .carrinho-lateral {
     position: fixed;
     top: 0;
-    right: -400px;
+    /* Fechado: totalmente fora da tela em qualquer largura (um deslocamento fixo em px deixava
+       o painel aparecendo quando max-width era 100% em telas estreitas) e fora da ordem de foco. */
+    right: 0;
+    transform: translateX(100%);
+    visibility: hidden;
     width: 100%;
     max-width: 360px;
     height: 100vh;
@@ -1034,7 +1038,8 @@ header h1 a {
     z-index: 1000;
     box-shadow: -8px 0 28px rgba(0, 0, 0, 0.9);
     padding: 20px;
-    transition: right 0.3s ease-in-out;
+    /* visibility só muda ao fim do fechamento (delay) para a animação de saída ser visível */
+    transition: transform 0.3s ease-in-out, visibility 0s linear 0.3s;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
@@ -1042,7 +1047,9 @@ header h1 a {
 }
 
 .carrinho-lateral.ativo {
-    right: 0;
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform 0.3s ease-in-out, visibility 0s linear 0s;
 }
 
 .carrinho-header {

@@ -10,11 +10,50 @@ const ebClient = new EventBridgeClient({});
 // (ex.: "3-bg3-deluxe"), então só o PRIMEIRO hífen separa o produto pai da DLC.
 const ID_DLC_COMPOSTO = /^(\d+)-(.+)$/;
 
-const respostaErro400 = (message) => ({
-    statusCode: 400,
+// Teto global de unidades por pedido (soma das quantidades já normalizadas de todas as linhas).
+// processOrder gera uma chave por unidade; ver o cálculo de tamanho em processOrder.mjs.
+export const MAX_UNIDADES_POR_PEDIDO = 200;
+
+// Chave de idempotência opcional enviada pelo cliente: UUID (versões 1-8), vira o orderId.
+const UUID_IDEMPOTENCIA = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const MSG_503 = "Pedido registrado, mas o processamento está temporariamente indisponível. Tente novamente em instantes.";
+
+const respostaJson = (statusCode, payload) => ({
+    statusCode,
     headers: { "Content-Type": "application/json; charset=utf-8" },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(payload),
 });
+
+const respostaErro400 = (message) => respostaJson(400, { message });
+
+// Mesma normalização usada para gravar a linha: inteiro entre 1 e 99.
+const normalizarQuantidade = (item) => Math.max(1, Math.min(99, Math.floor(Number(item?.quantidade) || 1)));
+
+/**
+ * Publica OrderCreated. Retorna null em sucesso ou o código do erro (sem PII) em falha:
+ * exceção do SDK, FailedEntryCount > 0 ou ErrorCode em alguma entrada.
+ */
+async function publicarOrderCreated(pedido) {
+    try {
+        const resp = await ebClient.send(new PutEventsCommand({
+            Entries: [
+                {
+                    EventBusName: process.env.EVENT_BUS_NAME,
+                    Source: "calabouco.orders",
+                    DetailType: "OrderCreated",
+                    Detail: JSON.stringify(pedido),
+                },
+            ],
+        }));
+        const entradaComErro = (resp?.Entries ?? []).find((e) => e?.ErrorCode);
+        if (entradaComErro) return String(entradaComErro.ErrorCode);
+        if (resp?.FailedEntryCount > 0) return "FailedEntryCount";
+        return null;
+    } catch (error) {
+        return String(error?.name || "PutEventsError");
+    }
+}
 
 /**
  * Classifica um item do carrinho e extrai as referências ao catálogo.
@@ -109,11 +148,7 @@ export const handler = async (event) => {
         // 401, sem fallback para um e-mail genérico (mesmo comportamento do getOrders).
         const userEmail = event.requestContext?.authorizer?.jwt?.claims?.email;
         if (!userEmail) {
-            return {
-                statusCode: 401,
-                headers: { "Content-Type": "application/json; charset=utf-8" },
-                body: JSON.stringify({ message: "Token inválido ou ausente." }),
-            };
+            return respostaJson(401, { message: "Token inválido ou ausente." });
         }
 
         // JSON inválido (ou corpo que não é um objeto, como "null" ou um array) é erro do
@@ -123,11 +158,16 @@ export const handler = async (event) => {
             body = JSON.parse(event.body || "{}");
             if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
         } catch {
-            return {
-                statusCode: 400,
-                headers: { "Content-Type": "application/json; charset=utf-8" },
-                body: JSON.stringify({ message: "Body inválido." }),
-            };
+            return respostaErro400("Body inválido.");
+        }
+
+        // Chave de idempotência opcional: UUID válido (normalizada para minúsculas).
+        let idempotencyKey = null;
+        if (body.idempotencyKey !== undefined && body.idempotencyKey !== null) {
+            if (typeof body.idempotencyKey !== "string" || !UUID_IDEMPOTENCIA.test(body.idempotencyKey)) {
+                return respostaErro400("idempotencyKey inválida: deve ser um UUID.");
+            }
+            idempotencyKey = body.idempotencyKey.toLowerCase();
         }
 
         // RF-03: aceita apenas itens com id+quantidade, metodoPagamento e codigoCupom
@@ -136,43 +176,33 @@ export const handler = async (event) => {
         const { itens, metodoPagamento = "cartao", codigoCupom } = body;
 
         if (!Array.isArray(itens) || itens.length === 0) {
-            return {
-                statusCode: 400,
-                headers: { "Content-Type": "application/json; charset=utf-8" },
-                body: JSON.stringify({ message: "O carrinho está vazio." }),
-            };
+            return respostaErro400("O carrinho está vazio.");
         }
 
         // Limita o array a 50 itens para evitar payloads abusivos
         if (itens.length > 50) {
-            return {
-                statusCode: 400,
-                headers: { "Content-Type": "application/json; charset=utf-8" },
-                body: JSON.stringify({ message: "O carrinho não pode ter mais de 50 itens." }),
-            };
+            return respostaErro400("O carrinho não pode ter mais de 50 itens.");
         }
 
         // Aceita apenas os métodos suportados. Qualquer outro valor (inclusive tipos
         // não-string) era tratado silenciosamente como cartão sem desconto.
         if (metodoPagamento !== "cartao" && metodoPagamento !== "pix") {
-            return {
-                statusCode: 400,
-                headers: { "Content-Type": "application/json; charset=utf-8" },
-                body: JSON.stringify({ message: "Método de pagamento inválido." }),
-            };
+            return respostaErro400("Método de pagamento inválido.");
         }
 
         // Cupons reservados para implementação futura
         if (codigoCupom) {
-            return {
-                statusCode: 400,
-                headers: { "Content-Type": "application/json; charset=utf-8" },
-                body: JSON.stringify({ message: "Cupons ainda não disponíveis." }),
-            };
+            return respostaErro400("Cupons ainda não disponíveis.");
+        }
+
+        // Teto global de unidades, antes de qualquer leitura ou gravação.
+        const totalUnidades = itens.reduce((soma, it) => soma + normalizarQuantidade(it), 0);
+        if (totalUnidades > MAX_UNIDADES_POR_PEDIDO) {
+            return respostaErro400(`Pedido excede o limite de ${MAX_UNIDADES_POR_PEDIDO} unidades.`);
         }
 
         // Busca preços oficiais no catálogo — nunca confia no cliente
-        let totalBruto = 0;
+        let totalCentavos = 0;
         const itensComPreco = [];
 
         for (const item of itens) {
@@ -205,21 +235,20 @@ export const handler = async (event) => {
 
             // Sanitiza quantidade: rejeita valores inválidos, negativos, zero ou absurdos.
             // Resultado sempre inteiro entre 1 e 99.
-            const quantidade = Math.max(1, Math.min(99, Math.floor(Number(item.quantidade) || 1)));
-            totalBruto += precoUnitario * quantidade;
+            const quantidade = normalizarQuantidade(item);
+            // Dinheiro em centavos inteiros: evita acumular erro de ponto flutuante.
+            totalCentavos += Math.round(precoUnitario * 100) * quantidade;
 
             itensComPreco.push({ ...linha, quantidade, precoUnitario });
         }
 
-        totalBruto = Number(totalBruto.toFixed(2));
+        // Desconto PIX (5%) calculado server-side, em centavos; só o resultado vira reais.
+        const descontoCentavos = metodoPagamento === "pix" ? Math.round(totalCentavos * 5 / 100) : 0;
+        const totalBruto = totalCentavos / 100;
+        const desconto = descontoCentavos / 100;
+        const totalFinal = (totalCentavos - descontoCentavos) / 100;
 
-        // Desconto calculado server-side
-        const desconto = metodoPagamento === "pix"
-            ? Number((totalBruto * 0.05).toFixed(2))
-            : 0;
-        const totalFinal = Number((totalBruto - desconto).toFixed(2));
-
-        const orderId = crypto.randomUUID();
+        const orderId = idempotencyKey ?? crypto.randomUUID();
         const createdAt = new Date().toISOString();
 
         const pedido = {
@@ -234,44 +263,56 @@ export const handler = async (event) => {
             createdAt,
         };
 
-        // Grava no DynamoDB
-        await docClient.send(new PutCommand({
-            TableName: process.env.ORDERS_TABLE,
-            Item: pedido,
-        }));
-
-        // Publica evento OrderCreated no EventBridge
-        // LIMITAÇÃO ARQUITETURAL: a sequência PutCommand → PutEventsCommand não é atômica.
-        // Se o EventBridge falhar após o DynamoDB gravar, o pedido fica em PENDING sem ser
-        // processado. Melhoria futura: Outbox Pattern (gravar o evento no DynamoDB e usar
-        // DynamoDB Streams para publicar de forma confiável) ou Transactional Outbox.
-        await ebClient.send(new PutEventsCommand({
-            Entries: [
-                {
-                    EventBusName: process.env.EVENT_BUS_NAME,
-                    Source: "calabouco.orders",
-                    DetailType: "OrderCreated",
-                    Detail: JSON.stringify(pedido),
-                },
-            ],
-        }));
-
-        return {
-            statusCode: 202,
-            headers: { "Content-Type": "application/json; charset=utf-8" },
-            body: JSON.stringify({
-                message: "Pedido recebido e enviado para processamento.",
-                orderId,
-                status: "PENDING",
-            }),
+        const respostaSucesso = (status, extra = {}) => respostaJson(202, {
+            message: "Pedido recebido e enviado para processamento.",
+            orderId,
+            status,
+            ...extra,
+        });
+        const respostaIndisponivel = (errorCode) => {
+            // Só orderId e ErrorCode: nada de e-mail ou itens no log.
+            console.error("Falha ao publicar OrderCreated:", { orderId, ErrorCode: errorCode });
+            return respostaJson(503, { message: MSG_503, orderId });
         };
+
+        // Grava no DynamoDB. A condição impede sobrescrever um pedido já existente com o mesmo orderId.
+        try {
+            await docClient.send(new PutCommand({
+                TableName: process.env.ORDERS_TABLE,
+                Item: pedido,
+                ConditionExpression: "attribute_not_exists(orderId)",
+            }));
+        } catch (err) {
+            if (err?.name !== "ConditionalCheckFailedException" || !idempotencyKey) throw err;
+
+            // Chave já usada: só o dono do pedido pode reenviar; não vaza dados de outro usuário.
+            const { Item: existente } = await docClient.send(new GetCommand({
+                TableName: process.env.ORDERS_TABLE,
+                Key: { orderId },
+            }));
+            if (!existente) throw err;
+            if (existente.userEmail !== userEmail) {
+                return respostaJson(409, { message: "Chave de idempotência já utilizada." });
+            }
+            if (existente.status === "PENDING") {
+                // processOrder é idempotente: republicar é seguro.
+                const falha = await publicarOrderCreated(existente);
+                if (falha) return respostaIndisponivel(falha);
+            }
+            return respostaSucesso(existente.status, { duplicado: true });
+        }
+
+        // Publica evento OrderCreated no EventBridge.
+        // LIMITAÇÃO ARQUITETURAL: a sequência PutCommand → PutEventsCommand não é atômica.
+        // Se a publicação falhar, o pedido fica PENDING; respondemos 503 e um reenvio com a mesma
+        // idempotencyKey republica o evento. Melhoria futura: Outbox Pattern (DynamoDB Streams).
+        const falhaEvento = await publicarOrderCreated(pedido);
+        if (falhaEvento) return respostaIndisponivel(falhaEvento);
+
+        return respostaSucesso("PENDING");
     } catch (error) {
         // Só a mensagem: o objeto de erro do SDK carrega ARNs, nomes de tabela e metadados internos.
         console.error("Erro ao criar pedido:", error?.message ?? "erro desconhecido");
-        return {
-            statusCode: 500,
-            headers: { "Content-Type": "application/json; charset=utf-8" },
-            body: JSON.stringify({ message: "Erro ao registrar o pedido." }),
-        };
+        return respostaJson(500, { message: "Erro ao registrar o pedido." });
     }
 };

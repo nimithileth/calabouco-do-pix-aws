@@ -82,9 +82,13 @@ function lexicalSearch(query, embeddings) {
 }
 
 export const handler = async (event) => {
-    const query = event.queryStringParameters?.q || "";
+    const bruto = event.queryStringParameters?.q;
 
-    if (query.length < 2 || query.length > 200) {
+    // Sanitiza ANTES de validar o tamanho: remove caracteres de controle e espaços das pontas,
+    // para que "   " ou "\u0000\u0001" não passem como query válida (e não cheguem ao Bedrock).
+    const sanitizedQuery = (typeof bruto === "string" ? bruto : "").replace(/[\x00-\x1F\x7F]/g, "").trim();
+
+    if (sanitizedQuery.length < 2 || sanitizedQuery.length > 200) {
         return {
             statusCode: 400,
             headers: { "Content-Type": "application/json; charset=utf-8" },
@@ -92,8 +96,6 @@ export const handler = async (event) => {
         };
     }
 
-    // Sanitiza: remove caracteres de controle, mantém texto legível
-    const sanitizedQuery = query.replace(/[\x00-\x1F\x7F]/g, "").trim();
     const embeddings = getEmbeddings();
 
     let results = [];

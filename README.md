@@ -48,16 +48,16 @@ flowchart TD
 |---|---|
 | **Amazon S3** | Bucket privado `BLOCK_ALL` com BucketDeployment |
 | **Amazon CloudFront** | CDN com OAC, REDIRECT_TO_HTTPS, `ResponseHeadersPolicy` (X-Frame-Options: DENY, nosniff, Referrer-Policy) |
-| **Amazon API Gateway HTTP** | 8 rotas (products, orders×4, search, chat) com CORS restrito ao domínio CloudFront; throttling `rateLimit=50 / burstLimit=100` no stage `$default` |
-| **AWS Lambda (Node.js 22)** | 7 funções: getProducts, createOrder (timeout=15s), processOrder, getOrders, autoConfirmUser, semanticSearch, chatRag |
+| **Amazon API Gateway HTTP** | 6 rotas (GET /products, POST /orders, GET /orders, GET /orders/{orderId}, GET /search, POST /chat) com CORS restrito ao domínio CloudFront; throttling padrão `rateLimit=50 / burstLimit=100` no stage `$default` e limites menores por rota em `POST /chat` (2/5) e `GET /search` (5/10) |
+| **AWS Lambda (Node.js 22)** | 7 funções: getProducts, createOrder (timeout=15s), processOrder (timeout=29s), getOrders, autoConfirmUser, semanticSearch e chatRag (concorrência reservada de 3 cada, configurável) |
 | **Amazon DynamoDB** | 2 tabelas (Products, Orders) Pay-per-Request com Point-in-Time Recovery; Orders com GSI `userEmail-createdAt-index` |
 | **Amazon EventBridge** | Custom bus `CalaboucoEventBus`, regra `OrderCreated → SQS` |
 | **Amazon SQS** | Fila principal + DLQ (maxReceiveCount=3, retenção 14 dias) |
 | **Amazon Cognito** | UserPool com self-signup, JWT para POST/GET /orders, trigger preSignUp controlado por `ALLOW_AUTO_CONFIRM` |
 | **Amazon Bedrock** | Titan Embed Text v2 (embeddings) + Nova Micro (chatbot RAG); IAM restrito aos ARNs dos dois modelos |
-| **Amazon CloudWatch** | 6 alarmes: DLQ, processOrder, createOrder, semanticSearch, chatRag, 5xx API |
+| **Amazon CloudWatch** | 7 alarmes: DLQ, erros de processOrder, createOrder, semanticSearch e chatRag, 5xx da API (métrica `5xx` do HTTP API) e volume de invocações da chatRag (> 300 em 5 min) |
 | **Amazon SNS** | Tópico `CalaboucoAlerts` com assinatura por e-mail |
-| **AWS Budgets** | Budget mensal configurável com alertas a 80% e 100% |
+| **AWS Budgets** | Budget mensal configurável com alertas (gasto real a 80% e 100%, previsão a 100%). **Só alerta: não bloqueia gastos** |
 | **AWS CDK (TypeScript)** | Stack única `InfraStack` em `infra/lib/infra-stack.ts` |
 
 ---
@@ -75,7 +75,19 @@ arn:aws:bedrock:<region>::foundation-model/<BedrockModelId>
 
 ### Throttling no API Gateway
 
-O stage `$default` é criado explicitamente com `throttle: { rateLimit: 50, burstLimit: 100 }`. Isso protege os endpoints públicos `/chat` e `/search` (que chamam o Bedrock) contra abuso de custo — sem throttling um burst de requisições seria repassado diretamente ao modelo.
+O stage `$default` recebe, por escape hatch no `CfnStage`, um limite padrão de 50 req/s (burst 100) e limites por rota mais baixos nas duas rotas públicas que chamam o Bedrock: `POST /chat` 2 req/s (burst 5) e `GET /search` 5 req/s (burst 10). O limite do HTTP API vale por rota e para todos os clientes somados, não por IP.
+
+### Proteção de custo do Bedrock
+
+As rotas `/chat` e `/search` são públicas. Além do throttling por rota:
+
+- **Concorrência reservada:** `chatRag` e `semanticSearch` têm `reservedConcurrentExecutions = 3`, o que limita quantas chamadas ao Bedrock rodam ao mesmo tempo. O valor vem do contexto do CDK: `-c aiReservedConcurrency=5` muda o número (1 a 50) e `-c aiReservedConcurrency=off` desliga. Em conta nova o limite total de concorrência pode ser 10, e a AWS exige que pelo menos 10 fiquem sem reserva; nesse caso o deploy falha e é preciso usar `off` (ou pedir aumento de cota).
+- **Alarme de abuso:** `CalaboucoChatRagInvocations` dispara com mais de 300 invocações da chatRag em 5 minutos e notifica o SNS.
+- **Budget:** o AWS Budget só envia alertas (80% e 100% do gasto real, 100% da previsão). Ele **não bloqueia** gastos: não há Budget Action configurada. Uma proteção por IP exigiria AWS WAF, que não está na stack.
+
+### Alarme de 5xx da API
+
+O alarme `CalaboucoApi5xx` usa `httpApi.metricServerError()`, que gera a métrica `5xx` do HTTP API. A versão anterior usava `5XXError`, que é a métrica de REST API e nunca recebia dados.
 
 ### Auto-confirm controlado por variável de ambiente
 
@@ -91,6 +103,10 @@ environment: {
 ### Validação de payload em `createOrder`
 
 - **Limite de itens:** o array `itens` é rejeitado com HTTP 400 se tiver mais de 50 entradas, antes de qualquer chamada ao DynamoDB.
+- **Limite de unidades:** a soma das quantidades do pedido não pode passar de 200 (`MAX_UNIDADES_POR_PEDIDO`); acima disso, HTTP 400 `Pedido excede o limite de 200 unidades.`. Sem esse teto, 50 linhas × 99 unidades geravam ~5 mil chaves no `processOrder` e o item do pedido passaria dos 400 KB do DynamoDB.
+- **Valores em centavos:** total e desconto PIX (5%) são calculados em centavos inteiros e convertidos para reais só no fim, sem divergência de R$ 0,01 por ponto flutuante.
+- **Idempotência:** o body aceita `idempotencyKey` (UUID). Ela vira o `orderId`, e o `PutItem` usa `attribute_not_exists(orderId)`. Reenvio do mesmo usuário com a mesma chave devolve 202 com o mesmo `orderId` e `duplicado: true` (republicando o evento se o pedido ainda está `PENDING`); chave usada por outro usuário devolve 409. Chave que não é UUID devolve 400.
+- **Falha do EventBridge:** se o `PutEvents` lançar, devolver `FailedEntryCount > 0` ou `ErrorCode` em alguma entrada, a resposta é **503** com o `orderId` (o pedido fica `PENDING`), nunca 202. Um reenvio com a mesma `idempotencyKey` republica o evento.
 - **Sanitização de `quantidade`:** `Math.max(1, Math.min(99, Math.floor(Number(item.quantidade) || 1)))` — sem negativos, zero, NaN ou valores absurdos.
 - **Método de pagamento:** só `"cartao"` ou `"pix"` (omitido assume `"cartao"`); qualquer outro valor retorna HTTP 400 `Método de pagamento inválido.`.
 - **Body inválido:** JSON malformado, `null`, array ou valor que não seja objeto retorna HTTP 400 `Body inválido.` (antes caía no catch geral e voltava 500).
@@ -101,8 +117,10 @@ environment: {
 `obterUsuarioLogado()` em `auth.js` decodifica o payload do token com `atob` e verifica o campo `exp`, evitando erros 401 silenciosos no checkout:
 
 - **Token expirado:** retorna `null` (o app pede novo login), mas o token **não é apagado**. É isso que permite distinguir "expirou" de "logout".
-- **Token malformado** (sem payload, base64 ou JSON inválido): remove só as credenciais e retorna `null`.
-- **O carrinho só é apagado quando não há token nenhum** (logout real, via `limparSessaoECarrinho()`). Quem fica mais de 1 h com a loja aberta não perde os itens e os recupera ao logar de novo. A regra vale em `app.js` e em `dungeon-extras.js` (que carrega em todas as páginas).
+- **Token malformado** (sem payload, base64 ou JSON inválido): retorna `null` sem apagar nada, igual ao token expirado. Antes o token era removido, a página entendia como logout e apagava o carrinho.
+- **O carrinho só é apagado no logout** (`limparSessaoECarrinho()`). Quem fica mais de 1 h com a loja aberta não perde os itens e os recupera ao logar de novo. A regra vale em `app.js` e em `dungeon-extras.js` (que carrega em todas as páginas).
+- **Logout completo:** os dois botões "Sair" (header de `auth.js` e o de `dungeon-extras.js`) chamam a mesma `sairDaConta()`. Ela remove token, e-mail, carrinho, `calabouco_perfil`, `calabouco_historico` e as chaves de checkout do `sessionStorage`, para o próximo usuário do navegador não ver os dados do anterior.
+- **Mensagens amigáveis:** erros do Cognito desconhecidos, respostas não-JSON e desafios sem `AuthenticationResult` viram mensagens em português; o detalhe técnico vai só para o `console.error`.
 
 ### Redirect pós-login (anti open redirect)
 
@@ -110,7 +128,11 @@ environment: {
 
 ### Renderização Markdown segura no chat
 
-`renderMarkdownSafe()` em `index.html` escapa HTML antes de processar qualquer substituição Markdown, prevenindo XSS. Links Markdown são renderizados com `rel="noopener noreferrer"` e apenas esquemas `https?://` são aceitos. URLs de produto soltas (fallback do modelo) viram `<a>Ver página do jogo</a>`.
+`renderMarkdownSafe()` em `index.html` monta a resposta do Oráculo com nós DOM (`createElement`, `textContent`) e devolve um `DocumentFragment`; nada da resposta do modelo passa por `innerHTML`. Toda URL é validada com `new URL()` e só `http:`/`https:` viram link (`target="_blank"`, `rel="noopener noreferrer"`); o resto aparece como texto. URLs de produto soltas viram "Ver página do jogo". A versão anterior aplicava regex sobre HTML já gerado: uma URL solta dentro de um link Markdown injetava um atributo `onmouseover` capaz de ler o token.
+
+### Checkout sem pedido duplicado
+
+`checkout.html` gera uma `idempotencyKey` (UUID v4) por tentativa de pedido e a guarda no `sessionStorage` junto com a assinatura do carrinho e do método de pagamento. A mesma chave é reenviada depois de 503, 5xx, timeout (25 s, `AbortController`), erro de rede ou resposta sem JSON, e o servidor devolve o mesmo pedido em vez de criar outro. A chave muda só depois de sucesso, de 409 ou se o carrinho/método mudar. A trava `checkoutEmAndamento` só é liberada depois de terminar de ler a resposta. 401 leva ao login sem apagar o carrinho. O checkout também bloqueia pedidos acima de 200 unidades antes de enviar.
 
 ### Log sanitizado em `getOrders` e `createOrder`
 
@@ -124,10 +146,18 @@ O `/search` devolve só um subconjunto de campos (sem `tipo`/`planos`), e o WoW 
 
 - **Uma chave de ativação por unidade:** `processOrder` gera `quantidade` chaves por linha do pedido (3 cópias = 3 chaves distintas).
 - **Sem cupom no carrinho:** o campo `MASMORRA10` foi removido de `carrinho.html`. O servidor só conhece o desconto PIX de 5% (aplicado no checkout) e rejeita `codigoCupom`, então o desconto mostrado no carrinho nunca era cobrado.
+- **Quantidades iguais em todas as telas:** carrinho lateral, `carrinho.html` e checkout normalizam a quantidade para inteiro de 1 a 99, como o servidor. `carrinho.html` agrupa por id + plano (não mais por nome).
+- **Várias abas:** toda alteração do carrinho relê o `localStorage` antes de gravar, e o evento `storage` atualiza as outras abas. Uma aba antiga não traz de volta itens já comprados em outra.
+- **Carrinho corrompido:** `carrinhoCompras` com JSON inválido ou que não é lista é tratado como carrinho vazio (e removido) na vitrine, no checkout, no perfil e em `carrinho.html`.
+- **Carrinho lateral:** fechado, fica fora da tela com `transform: translateX(100%)` e `visibility: hidden` em qualquer largura (antes, entre 401 e 600 px, uma faixa ficava visível e bloqueava cliques). Escape fecha o painel; ao abrir, o foco vai para o ✖ e, ao fechar, volta para quem abriu.
 
 ### Chat (Oráculo)
 
-- **Limite de preço:** "abaixo de 100", "até R$ 59,90", "menos de 200" funcionam (um único grupo de captura, decimais com vírgula ou ponto). Antes, "abaixo de N" dava limite `NaN`.
+- **Limite de preço:** só vira filtro de preço com indicação de dinheiro: `R$` antes do número, "reais" depois, ou "abaixo de N" sem unidade não monetária. "abaixo de 100", "até R$ 59,90" e "menos de 80 reais" funcionam; "até 4 jogadores" e "menos de 10 horas" não viram mais "produtos até R$ 4,00".
+- **Mais caro:** "mais características" não é mais lido como "mais caro".
+- **Ids internos:** `stripInternalIds` só remove padrões como `(id=12)` e `ID: 12`; "Android 12" e "id Software" ficam intactos.
+- **Entrada vazia:** body `null`, número ou array devolvem 400 (antes, 500 sem corpo). `message` e `q` são limpos de caracteres de controle antes de validar, então só espaços ou controles devolvem 400 sem chamar o Bedrock.
+- **Widget:** o botão "Pergunte ao Oráculo (IA)" perto da busca só abre e foca o chat (fecha o carrinho lateral se estiver aberto); a janela tem `width: min(360px, calc(100vw - 24px))` e não corta em telas estreitas.
 - **Histórico validado:** só entram turnos objeto com `role` `user`/`assistant` e `content` string; `system` e itens inválidos são descartados (antes um item `null` causava HTTP 500), e a conversa é normalizada para alternar `user`/`assistant` como a API do Bedrock exige.
 
 ### Metadados de crítica
@@ -239,8 +269,8 @@ calabouco-do-pix-aws/
 ├── backend/                    # Lambdas Node.js (.mjs)
 │   ├── autoConfirmUser.mjs     # preSignUp trigger, controlado por ALLOW_AUTO_CONFIRM
 │   ├── chatRag.mjs             # POST /chat — Bedrock RAG + anti-alucinação
-│   ├── createOrder.mjs         # POST /orders — preço server-side, limite 50 itens
-│   ├── getOrders.mjs           # GET /orders e /orders/{id} — JWT, log sanitizado
+│   ├── createOrder.mjs         # POST /orders — preço server-side em centavos, limites, idempotência, 503 se o EventBridge falhar
+│   ├── getOrders.mjs           # GET /orders (paginado) e /orders/{id} — JWT, log sanitizado
 │   ├── getProducts.mjs         # GET /products
 │   ├── processOrder.mjs        # Consumidor SQS — batch loop + idempotência
 │   ├── semanticSearch.mjs      # GET /search — embeddings + cosseno
@@ -252,11 +282,15 @@ calabouco-do-pix-aws/
 │       ├── autoConfirmUser.test.mjs  # 6 testes (inclui env var desabilitada)
 │       ├── catalogData.test.mjs      # 7 testes (embeddings × products.json, WoW com planos)
 │       ├── chatRag.test.mjs          # 47 testes (inclui mismatch id/nome, empate e limite de preço, histórico)
-│       ├── createOrder.test.mjs      # 56 testes (inclui quantidade, limite 50, metodoPagamento, DLC, assinatura e body inválido)
+│       ├── chatRag.robustez.test.mjs # 58 testes (body null, regex de preço, "mais caro", stripInternalIds, entrada vazia)
+│       ├── createOrder.test.mjs      # 58 testes (inclui quantidade, limite 50, metodoPagamento, DLC, assinatura e body inválido)
+│       ├── createOrder.idempotencia.test.mjs # 25 testes (503 do EventBridge, teto de 200 unidades, centavos, idempotencyKey)
 │       ├── getOrders.test.mjs
+│       ├── getOrders.paginacao.test.mjs      # 4 testes (LastEvaluatedKey)
 │       ├── getProducts.test.mjs
 │       ├── processOrder.test.mjs     # 13 testes (inclui batch multi-record e uma chave por unidade)
-│       └── semanticSearch.test.mjs
+│       ├── semanticSearch.test.mjs
+│       └── semanticSearch.sanitizacao.test.mjs # 7 testes (query vazia/controles sem chamar o Bedrock)
 ├── docs/
 │   ├── RELATORIO_AVALIACAO_IA.md
 │   └── RELATORIO_GEO.md
@@ -279,8 +313,8 @@ calabouco-do-pix-aws/
 │       └── package.json
 ├── infra/                      # IaC AWS CDK (TypeScript)
 │   ├── bin/infra.ts
-│   ├── lib/infra-stack.ts      # IAM Bedrock por ARN, throttling, PITR, timeouts
-│   ├── test/infra.test.ts      # 62 testes
+│   ├── lib/infra-stack.ts      # IAM Bedrock por ARN, throttling por rota, concorrência reservada, PITR, timeouts
+│   ├── test/infra.test.ts      # 75 testes
 │   └── package.json
 ├── scripts/                    # Scripts offline/batch
 │   ├── enrich-catalog.mjs      # Enriquece catálogo com Bedrock Nova Micro
@@ -315,6 +349,7 @@ cdk deploy --require-approval never \
   --parameters AlertEmail=teu@email.com \
   --parameters MonthlyBudgetUSD=10 \
   --parameters BedrockModelId=amazon.nova-micro-v1:0
+# Conta com limite de concorrência baixo (ex.: 10)? Adicione: -c aiReservedConcurrency=off
 
 # 6. Popular catálogo no DynamoDB (primeira vez)
 cd ../scripts && npm install
@@ -325,7 +360,7 @@ node seed.mjs
 
 ## 🧪 Testes automatizados
 
-377 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
+621 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
 
 ### Pré-requisito (primeira vez)
 
@@ -336,29 +371,29 @@ cd ../frontend/__tests__ && npm install
 cd ../../scripts && npm install
 ```
 
-### Infra CDK (`infra/`) — 62 testes
+### Infra CDK (`infra/`) — 75 testes
 
 ```bash
 cd infra
 node node_modules/jest/bin/jest.js --no-coverage --forceExit
 ```
 
-Valida: DynamoDB (tabelas, GSI, PITR), SQS+DLQ, EventBridge, Cognito (trigger + `ALLOW_AUTO_CONFIRM`), 7 Lambdas (handlers, envs, timeout de `createOrder` e de `processOrder` abaixo do visibilityTimeout da fila), 6 rotas API, stage `$default` com throttling, S3, CloudFront, ResponseHeadersPolicy, IAM Bedrock restrito por ARN, 6 alarmes, Budget, Outputs.
+Valida: DynamoDB (tabelas, GSI, PITR), SQS+DLQ, EventBridge, Cognito (trigger + `ALLOW_AUTO_CONFIRM`), 7 Lambdas (handlers, envs, timeout de `createOrder` e de `processOrder` abaixo do visibilityTimeout da fila), 6 rotas API, stage `$default` com throttling padrão e por rota (`POST /chat`, `GET /search`, com chaves conferidas contra os `RouteKey` reais), concorrência reservada da chatRag e da semanticSearch (padrão, `off` e valor inválido), S3, CloudFront, asset do frontend sem `__tests__`, ResponseHeadersPolicy, IAM Bedrock restrito por ARN, leitura+escrita da createOrder na tabela de pedidos, exatamente 7 alarmes (5xx com a métrica `5xx` do HTTP API e nenhum `5XXError`; invocações da chatRag), notificações do Budget, Outputs.
 
-### Backend (`backend/`) — 163 testes
+### Backend (`backend/`) — 257 testes
 
 ```bash
 cd backend
 node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --forceExit
 ```
 
-Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (401 sem e-mail no JWT, server-side pricing, sanitização de quantidade, limite de 50 itens, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo, body inválido → 400, log sem objeto do SDK), processOrder (SQS + idempotência + batch multi-record + uma chave por unidade), getOrders (JWT + 403 + log sanitizado), getProducts, semanticSearch (cosseno + fallback), chatRag (RAG + anti-alucinação + mismatch id/nome + empate e limite de preço + validação do histórico), catalogData (embeddings × `products.json`, `planos` do WoW), `Content-Type` com `charset=utf-8` nos handlers.
+Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (401 sem e-mail no JWT, server-side pricing em centavos com PIX exato, sanitização de quantidade, limite de 50 itens e de 200 unidades, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo, body inválido → 400, `idempotencyKey` (reenvio, 409, chave inválida), 503 quando o `PutEvents` lança ou devolve `FailedEntryCount`/`ErrorCode`, log sem objeto do SDK nem e-mail), processOrder (SQS + idempotência + batch multi-record + uma chave por unidade), getOrders (JWT + 403 + log sanitizado + paginação por `LastEvaluatedKey`), getProducts, semanticSearch (cosseno + fallback + query vazia/controles sem chamar o Bedrock), chatRag (RAG + anti-alucinação + mismatch id/nome + empate e limite de preço + validação do histórico + body `null` → 400 + regex de preço que ignora "até 4 jogadores" + "mais caro" que ignora "mais características" + `stripInternalIds` sem corromper texto), catalogData (embeddings × `products.json`, `planos` do WoW), `Content-Type` com `charset=utf-8` nos handlers.
 
-### Frontend (`frontend/__tests__/`) — 152 testes
+### Frontend (`frontend/__tests__/`) — 289 testes
 
 ```bash
 cd frontend/__tests__
 node node_modules/jest/bin/jest.js --no-coverage --forceExit
 ```
 
-Cobre: auth.js (8 erros Cognito + login/logout), app.js real em jsdom (total e rótulo por quantidade, deduplicação de DLC/assinatura, remoção que decrementa a quantidade) + checkout (agrupamento, payload `montarItemPedido` com `dlcId`/`planoId` e trava de duplo envio `checkoutEmAndamento` no `sessionStorage`) + guarda de sessão do perfil, `paginas-reais.test.js` (scripts e páginas reais em jsdom: destino do redirect do login, mapeamento da busca para o catálogo, carrinho sem cupom e com um objeto por item ao usar `+`/`-`, e-mail do header renderizado como texto (sem XSS), widget do Oráculo escondido com o carrinho lateral aberto, `auth.js` com token válido/expirado/malformado, carrinho preservado na expiração e limpo sem token, fallback "Sem nota"), `renderMarkdownSafe` (negrito, itálico, links Markdown com `rel="noopener noreferrer"`, URL solta → "Ver página do jogo", escape XSS, bloqueio de `javascript:`), GEO (robots.txt, sitemap, llms.txt, JSON-LD, og:image) e identidade visual (logo, widget de chat).
+Cobre: `auth.js` real (erros do Cognito com mensagens amigáveis, resposta não-JSON, desafio sem `AuthenticationResult`, logout completo, JWT malformado sem apagar nada), app.js real em jsdom (total e rótulo por quantidade, deduplicação de DLC/assinatura, remoção que decrementa a quantidade, releitura do `localStorage` entre abas, normalização 1..99) + checkout (agrupamento, payload `montarItemPedido` com `dlcId`/`planoId`, trava `checkoutEmAndamento`, `idempotencyKey` reaproveitada após 503/5xx/timeout/não-JSON/erro de rede e trocada após sucesso/409, 401 → login, limite de 200 unidades) + guarda de sessão do perfil, `paginas-reais.test.js` (scripts e páginas reais em jsdom: destino do redirect do login, mapeamento da busca para o catálogo, carrinho sem cupom e agrupado por id + plano, e-mail do header renderizado como texto (sem XSS), widget do Oráculo escondido com o carrinho lateral aberto, botão inline que só abre o chat, Escape e foco no carrinho, carrinho fechado com `translateX(100%)`, os dois "Sair" limpando perfil e histórico, `carrinhoCompras` corrompido em todas as páginas, `auth.js` com token válido/expirado/malformado, fallback "Sem nota"), `renderMarkdownSafe` real (negrito, itálico, links com `rel="noopener noreferrer"`, URL solta → "Ver página do jogo", payload de URL solta dentro de link sem nenhum atributo `on*`, `JaVaScRiPt:` e `data:` bloqueados, URLs com `_` intactas), GEO (robots.txt, sitemap, llms.txt, JSON-LD, og:image) e identidade visual (logo, widget de chat).

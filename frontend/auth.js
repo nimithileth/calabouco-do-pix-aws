@@ -1,7 +1,37 @@
 let appConfig = null;
 
+const MSG_AUTH_PADRAO = 'Não foi possível concluir a operação agora. Confira os dados e tente novamente em instantes.';
+const MSG_AUTH_REDE = 'Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.';
+
+// Quantidade válida de uma linha do carrinho: inteiro entre 1 e 99 (limite por item do servidor).
+// NaN, texto, 0 e negativos viram 1; fração é truncada; acima de 99 vira 99.
+function normalizarQuantidade(valor) {
+    const n = Math.floor(Number(valor));
+    if (!Number.isFinite(n) || n < 1) return 1;
+    return Math.min(n, 99);
+}
+
+// Lê o carrinho salvo. JSON corrompido ou que não seja array vira carrinho vazio e o valor
+// ruim é removido do storage, para uma página não derrubar as outras a cada carregamento.
+// Entradas que não são objetos (null, número, texto) são descartadas.
+// (dungeon-extras.js tem uma cópia desta função para páginas sem auth.js.)
+function lerCarrinhoSalvo() {
+    const bruto = localStorage.getItem('carrinhoCompras');
+    if (bruto === null) return [];
+    try {
+        const dados = JSON.parse(bruto);
+        if (Array.isArray(dados)) {
+            return dados.filter(i => i && typeof i === 'object' && !Array.isArray(i));
+        }
+    } catch (e) {
+        console.error('carrinhoCompras corrompido no localStorage; tratado como vazio.');
+    }
+    localStorage.removeItem('carrinhoCompras');
+    return [];
+}
+
 function traduzirErroCognito(mensagem) {
-    if (!mensagem) return 'Ocorreu um erro inesperado na autenticação.';
+    if (!mensagem || typeof mensagem !== 'string') return MSG_AUTH_PADRAO;
     if (mensagem.includes('lowercase characters')) {
         return 'A senha precisa ter pelo menos uma letra minúscula.';
     }
@@ -23,7 +53,46 @@ function traduzirErroCognito(mensagem) {
     if (mensagem.includes('Invalid email address format')) {
         return 'Digite um endereço de e-mail válido.';
     }
-    return mensagem;
+    if (mensagem.includes('uppercase characters')) {
+        return 'A senha precisa ter pelo menos uma letra maiúscula.';
+    }
+    if (mensagem.includes('User is not confirmed')) {
+        return 'Sua conta ainda não foi confirmada.';
+    }
+    if (mensagem.includes('attempts exceeded') || mensagem.includes('Too many')) {
+        return 'Muitas tentativas seguidas. Aguarde um pouco e tente de novo.';
+    }
+    // Mensagem desconhecida: nunca mostra texto técnico cru ao usuário (o detalhe vai ao console).
+    console.error('Erro de autenticação não mapeado:', mensagem);
+    return MSG_AUTH_PADRAO;
+}
+
+// Chama o Cognito e devolve { res, data }. Falha de rede e resposta não-JSON viram erros com
+// mensagem amigável; o detalhe técnico (sem e-mail/senha/token) só vai ao console.
+async function chamarCognito(alvo, corpo) {
+    let res;
+    try {
+        const cfg = await carregarConfig();
+        res = await fetch(`https://cognito-idp.${cfg.region}.amazonaws.com/`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/x-amz-json-1.1',
+                'X-Amz-Target': `AWSCognitoIdentityProviderService.${alvo}`,
+            },
+            body: JSON.stringify(corpo(cfg)),
+        });
+    } catch (err) {
+        console.error(`Falha de rede/config ao chamar Cognito (${alvo}):`, err && err.name);
+        throw new Error(MSG_AUTH_REDE);
+    }
+    let data = null;
+    try {
+        data = await res.json();
+    } catch (err) {
+        // Resposta não-JSON (proxy, página de erro): tratada abaixo como falha genérica.
+        console.error(`Resposta não-JSON do Cognito (${alvo}), status`, res.status);
+    }
+    return { res, data };
 }
 
 async function carregarConfig() {
@@ -53,22 +122,30 @@ function obterUsuarioLogado() {
             return null;
         }
     } catch (_) {
-        // JWT malformado: sessão inválida. Remove só as credenciais; nunca mexe no carrinho.
-        localStorage.removeItem('cognitoIdToken');
-        localStorage.removeItem('cognitoUserEmail');
+        // JWT malformado: sessão inválida (retorna null → pede novo login). O token NÃO é
+        // apagado, igual ao token expirado: app.js/dungeon-extras.js tratam "sem token no
+        // storage" como logout e limpariam o carrinho. O token ruim é sobrescrito no próximo
+        // login ou apagado por limparSessaoECarrinho().
         return null;
     }
 
     return { token, email };
 }
 
+// Logout: remove credenciais, carrinho e dados pessoais do navegador (computador compartilhado).
+// Mantidos de propósito: calabouco_steam_reviews_v4 / calabouco_steam_votes_v4 (avaliações e votos
+// da vitrine, conteúdo público simulado do site, não dado de conta). Não existe chave de
+// verificação de idade no storage (o portão de idade é por clique, sem persistência).
+const CHAVES_LOCAIS_LOGOUT = [
+    'cognitoIdToken', 'cognitoAccessToken', 'cognitoRefreshToken', 'cognitoUserEmail',
+    'carrinhoCompras', 'carrinho', 'cart', 'calabouco_cupom',
+    'calabouco_perfil', 'calabouco_historico',
+];
+const CHAVES_SESSAO_LOGOUT = ['checkoutEmAndamento', 'checkoutIdempotencyKey'];
+
 function limparSessaoECarrinho() {
-    localStorage.removeItem('cognitoIdToken');
-    localStorage.removeItem('cognitoUserEmail');
-    localStorage.removeItem('carrinhoCompras');
-    localStorage.removeItem('carrinho');
-    localStorage.removeItem('cart');
-    localStorage.removeItem('calabouco_cupom');
+    CHAVES_LOCAIS_LOGOUT.forEach(k => localStorage.removeItem(k));
+    CHAVES_SESSAO_LOGOUT.forEach(k => sessionStorage.removeItem(k));
 
     if (Array.isArray(window.carrinho)) {
         window.carrinho.length = 0;
@@ -110,48 +187,39 @@ function atualizarHeaderAuth() {
 }
 
 async function cadastrarUsuario(email, password) {
-    const cfg = await carregarConfig();
-    const res = await fetch(`https://cognito-idp.${cfg.region}.amazonaws.com/`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/x-amz-json-1.1',
-            'X-Amz-Target': 'AWSCognitoIdentityProviderService.SignUp',
-        },
-        body: JSON.stringify({
-            ClientId: cfg.clientId,
-            Username: email,
-            Password: password,
-            UserAttributes: [{ Name: 'email', Value: email }],
-        }),
-    });
+    const { res, data } = await chamarCognito('SignUp', (cfg) => ({
+        ClientId: cfg.clientId,
+        Username: email,
+        Password: password,
+        UserAttributes: [{ Name: 'email', Value: email }],
+    }));
 
-    const data = await res.json();
-    if (!res.ok) throw new Error(traduzirErroCognito(data.message));
+    if (!res.ok) throw new Error(traduzirErroCognito(data && (data.message || data.Message)));
+    if (!data) throw new Error(MSG_AUTH_PADRAO);
     return data;
 }
 
 async function logarUsuario(email, password) {
-    const cfg = await carregarConfig();
-    const res = await fetch(`https://cognito-idp.${cfg.region}.amazonaws.com/`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/x-amz-json-1.1',
-            'X-Amz-Target': 'AWSCognitoIdentityProviderService.InitiateAuth',
+    const { res, data } = await chamarCognito('InitiateAuth', (cfg) => ({
+        AuthFlow: 'USER_PASSWORD_AUTH',
+        ClientId: cfg.clientId,
+        AuthParameters: {
+            USERNAME: email,
+            PASSWORD: password,
         },
-        body: JSON.stringify({
-            AuthFlow: 'USER_PASSWORD_AUTH',
-            ClientId: cfg.clientId,
-            AuthParameters: {
-                USERNAME: email,
-                PASSWORD: password,
-            },
-        }),
-    });
+    }));
 
-    const data = await res.json();
-    if (!res.ok) throw new Error(traduzirErroCognito(data.message));
+    if (!res.ok) throw new Error(traduzirErroCognito(data && (data.message || data.Message)));
 
-    const idToken = data.AuthenticationResult.IdToken;
+    if (!data) throw new Error(MSG_AUTH_PADRAO); // 2xx não-JSON (já registrado em chamarCognito)
+
+    const idToken = data.AuthenticationResult && data.AuthenticationResult.IdToken;
+    if (!idToken) {
+        // 200 sem AuthenticationResult: o Cognito devolveu um desafio (ex.: NEW_PASSWORD_REQUIRED,
+        // MFA) que este formulário não sabe resolver. Não grava sessão nem mostra o nome técnico.
+        console.error('Login sem AuthenticationResult; desafio:', data.ChallengeName);
+        throw new Error('Sua conta exige uma etapa extra de verificação (como trocar a senha) que ainda não é suportada aqui. Redefina sua senha ou fale com o suporte.');
+    }
     localStorage.setItem('cognitoIdToken', idToken);
     localStorage.setItem('cognitoUserEmail', email);
     return idToken;

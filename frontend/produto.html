@@ -16,7 +16,7 @@
                 <a href="como-fiz.html">Como Fiz</a>
                 <span id="auth-header-slot"></span>
             </div>
-            <button class="btn-abrir-carrinho" onclick="toggleCarrinho()" aria-label="Abrir carrinho de compras">
+            <button class="btn-abrir-carrinho" onclick="toggleCarrinho()" aria-label="Abrir carrinho de compras" aria-expanded="false">
                 🛒 Carrinho <span class="contador-badge" id="cart-count">0</span>
             </button>
         </div>
@@ -32,7 +32,7 @@
 
     <div class="overlay" id="overlay" onclick="toggleCarrinho()" aria-hidden="true"></div>
 
-    <div class="carrinho-lateral" id="carrinho-lateral" aria-label="Grimório de compras">
+    <div class="carrinho-lateral" id="carrinho-lateral" aria-label="Grimório de compras" aria-hidden="true">
         <div class="carrinho-header">
             <h2>Seu Grimório</h2>
             <button class="btn-fechar" onclick="toggleCarrinho()" aria-label="Fechar carrinho">✖</button>

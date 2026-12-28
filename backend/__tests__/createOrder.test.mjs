@@ -11,7 +11,7 @@
  *  - Carrinho vazio → 400
  *  - orderId é UUID v4 válido
  *  - Falha do DynamoDB na busca de produto → 500
- *  - Falha do EventBridge → 500
+ *  - Falha do EventBridge → 503 (BE-01)
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
@@ -113,8 +113,8 @@ describe('createOrder handler (server-side pricing)', () => {
     expect(result.statusCode).toBe(202);
     const putCall = PutCommand.mock.calls[0][0];
     expect(putCall.Item.metodoPagamento).toBe('pix');
-    expect(putCall.Item.desconto).toBeCloseTo(10.0, 1);
-    expect(putCall.Item.totalFinal).toBeCloseTo(189.99, 1);
+    expect(putCall.Item.desconto).toBe(10);
+    expect(putCall.Item.totalFinal).toBe(189.99);
   });
 
   it('sem desconto para cartão', async () => {
@@ -165,10 +165,13 @@ describe('createOrder handler (server-side pricing)', () => {
     expect(result.statusCode).toBe(500);
   });
 
-  it('retorna 500 em falha do EventBridge', async () => {
+  it('retorna 503 (não 500/202) em exceção do EventBridge, com orderId', async () => {
+    const espiao = jest.spyOn(console, 'error').mockImplementation(() => {});
     mockEbSend.mockRejectedValueOnce(new Error('EventBridge error'));
     const result = await handler(makeEvent());
-    expect(result.statusCode).toBe(500);
+    expect(result.statusCode).toBe(503);
+    expect(JSON.parse(result.body).orderId).toBeDefined();
+    espiao.mockRestore();
   });
 
   it('retorna 400 (não 500) para JSON inválido no body', async () => {
@@ -467,7 +470,7 @@ describe('createOrder handler — DLC e assinatura (preço server-side)', () => 
     const itens = PutCommand.mock.calls[0][0].Item.itens;
     expect(itens.map((i) => i.tipo)).toEqual(['jogo', 'dlc', 'assinatura']);
     expect(itens.map((i) => i.precoUnitario)).toEqual([199.99, 97.45, 54.9]);
-    expect(PutCommand.mock.calls[0][0].Item.totalBruto).toBeCloseTo(352.34, 2);
+    expect(PutCommand.mock.calls[0][0].Item.totalBruto).toBe(352.34);
   });
 
   it('o tipo vem do catálogo, não do cliente: "tipo: dlc" num jogo comum é tratado como jogo', async () => {
@@ -521,9 +524,9 @@ describe('createOrder handler — DLC e assinatura (preço server-side)', () => 
 
     expect(result.statusCode).toBe(202);
     const { Item } = PutCommand.mock.calls[0][0];
-    expect(Item.totalBruto).toBeCloseTo(152.35, 2); // 97.45 + 54.90
-    expect(Item.desconto).toBeCloseTo(7.62, 2);
-    expect(Item.totalFinal).toBeCloseTo(144.73, 2);
+    expect(Item.totalBruto).toBe(152.35); // 97.45 + 54.90
+    expect(Item.desconto).toBe(7.62);
+    expect(Item.totalFinal).toBe(144.73);
   });
 
   // ─── Ids inválidos nunca chegam ao DynamoDB ────────────────────────────────

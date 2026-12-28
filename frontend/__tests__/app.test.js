@@ -338,16 +338,33 @@ describe('IA — identidade visual e widget de chat (Desafio 2)', () => {
     expect(content).toContain('renderMarkdownSafe');
   });
 
-  it('renderMarkdownSafe escapa HTML antes de processar Markdown (anti-XSS)', () => {
+  it('resposta do assistente é montada com nós DOM (sem innerHTML com texto do modelo)', () => {
     const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
-    // Deve conter escape de < e > antes das substituições de Markdown
-    expect(content).toContain('&lt;');
-    expect(content).toContain('&gt;');
+    expect(content).toContain('div.appendChild(renderMarkdownSafe(text))');
+    expect(content).not.toMatch(/innerHTML\s*=\s*renderMarkdownSafe/);
+    const corpo = content.slice(content.indexOf('function renderizarInlineSafe'), content.indexOf('function appendSources'));
+    expect(corpo).toContain('document.createTextNode');
+    expect(corpo).not.toContain('innerHTML');
   });
 
   it('links Markdown renderizados com target="_blank" rel="noopener noreferrer"', () => {
     const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
-    expect(content).toContain('rel="noopener noreferrer"');
+    expect(content).toContain("a.target = '_blank'");
+    expect(content).toContain("a.rel = 'noopener noreferrer'");
+  });
+
+  it('FE-06: #chat-box cabe em telas estreitas (largura e altura limitadas pela viewport)', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    const tag = content.match(/<div id="chat-box"[^>]*>/)[0];
+    expect(tag).toContain('width:min(360px, calc(100vw - 24px))');
+    expect(tag).toContain('max-height:min(520px, calc(100vh - 100px))');
+    expect(tag).not.toMatch(/[^-]width:360px/);
+  });
+
+  it('FE-07: botão inline do Oráculo usa abrirChat() (e o flutuante continua alternando)', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).toMatch(/<button onclick="abrirChat\(\)" class="btn-oraculo-inline">/);
+    expect(content).toMatch(/id="chat-toggle" onclick="toggleChat\(\)"/);
   });
 
   it('index.html referencia logo-sem-fundo.png no header', () => {
@@ -394,78 +411,192 @@ describe('IA — identidade visual e widget de chat (Desafio 2)', () => {
 
 // ─── renderMarkdownSafe — testes de comportamento ────────────────────────────
 //
-// Extrai e executa a implementação real de index.html via vm, garantindo que os
-// testes exercitem exatamente o código de produção sem duplicar lógica.
+// Extrai as funções REAIS do <script> inline de index.html e as executa sobre o DOM do jsdom,
+// sem duplicar lógica. renderMarkdownSafe devolve um DocumentFragment (nós DOM, nunca HTML).
 
 const vm = require('vm');
 
-// Extrai o corpo da função renderMarkdownSafe do index.html
-function carregarRenderMarkdownSafe() {
-  const src = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
-  // Captura tudo entre "function renderMarkdownSafe(text) {" e o "}" que fecha
-  // a função no mesmo nível (heurística: procura a próxima linha que começa com
-  // exatamente 4 espaços + "}" após o início da função).
-  const match = src.match(/function renderMarkdownSafe\(text\) \{([\s\S]+?)\n    \}/);
-  if (!match) throw new Error('renderMarkdownSafe não encontrada em index.html');
-  const fnSrc = `function renderMarkdownSafe(text) {${match[1]}\n    }`;
-  const ctx = {};
-  vm.createContext(ctx);
-  vm.runInContext(fnSrc, ctx);
-  return ctx.renderMarkdownSafe;
+/** Extrai o código-fonte de uma função (por contagem de chaves) de um texto. */
+function extrairFuncao(src, nome) {
+  const ini = src.search(new RegExp(`(async\\s+)?function ${nome}\\(`));
+  if (ini < 0) throw new Error(`função ${nome} não encontrada`);
+  const abre = src.indexOf('{', src.indexOf(')', ini));
+  let prof = 0;
+  for (let i = abre; i < src.length; i++) {
+    if (src[i] === '{') prof++;
+    else if (src[i] === '}' && --prof === 0) return src.slice(ini, i + 1);
+  }
+  throw new Error(`função ${nome} sem fechamento`);
 }
 
-describe('renderMarkdownSafe — conversão de Markdown para HTML', () => {
-  let render;
+function carregarRenderMarkdownSafe() {
+  const src = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+  const codigo = ['urlHttpSegura', 'criarLinkSeguro', 'renderizarInlineSafe', 'renderMarkdownSafe']
+    .map((n) => extrairFuncao(src, n)).join('\n');
+  return new Function(`${codigo}\nreturn renderMarkdownSafe;`)();
+}
+
+describe('renderMarkdownSafe — conversão de Markdown para nós DOM', () => {
+  let renderFrag;
+  // Renderiza para um <div> detached e devolve o container.
+  const render = (texto) => {
+    const div = document.createElement('div');
+    div.appendChild(renderFrag(texto));
+    return div;
+  };
+  const ATRIBUTOS_PERMITIDOS = ['href', 'target', 'rel', 'style'];
+  const atributosProibidos = (div) => [...div.querySelectorAll('*')].flatMap((el) =>
+    [...el.attributes].map((a) => a.name).filter((n) => !ATRIBUTOS_PERMITIDOS.includes(n)));
 
   beforeAll(() => {
-    render = carregarRenderMarkdownSafe();
+    renderFrag = carregarRenderMarkdownSafe();
   });
 
-  it('converte **negrito** em <strong>', () => {
-    const out = render('**texto em negrito**');
-    expect(out).toContain('<strong>texto em negrito</strong>');
-    expect(out).not.toContain('**');
+  it('converte **negrito** e __negrito__ em <strong>', () => {
+    const out = render('**texto em negrito** e __outro__');
+    const fortes = [...out.querySelectorAll('strong')].map((e) => e.textContent);
+    expect(fortes).toEqual(['texto em negrito', 'outro']);
+    expect(out.textContent).not.toContain('**');
   });
 
-  it('converte *itálico* em <em>', () => {
-    const out = render('*texto em itálico*');
-    expect(out).toContain('<em>texto em itálico</em>');
-    expect(out).not.toMatch(/(?<!\w)\*texto em itálico\*(?!\w)/);
+  it('converte *itálico* e _itálico_ em <em>', () => {
+    const out = render('*texto em itálico* e _outro_');
+    expect([...out.querySelectorAll('em')].map((e) => e.textContent)).toEqual(['texto em itálico', 'outro']);
+    expect(out.textContent).toBe('texto em itálico e outro');
   });
 
   it('converte [texto](url) em <a> com target="_blank" rel="noopener noreferrer"', () => {
     const out = render('[Ver jogo](https://example.com/produto.html?id=1)');
-    expect(out).toContain('<a href="https://example.com/produto.html?id=1"');
-    expect(out).toContain('target="_blank"');
-    expect(out).toContain('rel="noopener noreferrer"');
-    expect(out).toContain('>Ver jogo</a>');
+    const a = out.querySelector('a');
+    expect(a.getAttribute('href')).toBe('https://example.com/produto.html?id=1');
+    expect(a.getAttribute('target')).toBe('_blank');
+    expect(a.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(a.textContent).toBe('Ver jogo');
   });
 
-  it('link Markdown com URL não-http(s) não é convertido em <a>', () => {
+  it('link Markdown com URL não-http(s) não é convertido em <a> (texto literal)', () => {
     const out = render('[Clique](javascript:alert(1))');
-    // A regex exige https?:// — javascript: não deve virar link
-    expect(out).not.toContain('<a href="javascript:');
+    expect(out.querySelector('a')).toBeNull();
+    expect(out.textContent).toContain('[Clique](javascript:alert(1)');
   });
 
   it('URL solta de produto vira link "Ver página do jogo"', () => {
     const out = render('Veja em https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=14 agora');
-    expect(out).toContain('>Ver página do jogo</a>');
-    expect(out).toContain('target="_blank"');
-    expect(out).toContain('rel="noopener noreferrer"');
-    // A URL crua não deve aparecer como texto visível
-    expect(out).not.toMatch(/https:\/\/[^\s<"]+\/produto\.html\?id=14(?=[^"])/);
+    const a = out.querySelector('a');
+    expect(a.textContent).toBe('Ver página do jogo');
+    expect(a.getAttribute('href')).toBe('https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=14');
+    expect(a.getAttribute('target')).toBe('_blank');
+    expect(a.getAttribute('rel')).toBe('noopener noreferrer');
+    // A URL crua não aparece como texto visível
+    expect(out.textContent).toBe('Veja em Ver página do jogo agora');
   });
 
-  it('escapa HTML malicioso antes de processar Markdown (anti-XSS)', () => {
+  it('URL relativa /produto.html?id=N também vira link para a própria loja', () => {
+    const a = render('Confira /produto.html?id=7.').querySelector('a');
+    expect(a.textContent).toBe('Ver página do jogo');
+    expect(a.getAttribute('href')).toMatch(/^https?:\/\/[^/]+\/produto\.html\?id=7$/);
+  });
+
+  it('escapa HTML malicioso: <script> vira texto, nunca elemento (anti-XSS)', () => {
     const out = render('<script>alert("xss")</script>');
-    expect(out).not.toContain('<script>');
-    expect(out).toContain('&lt;script&gt;');
+    expect(out.querySelector('script')).toBeNull();
+    expect(out.textContent).toBe('<script>alert("xss")</script>');
+    expect(out.innerHTML).toContain('&lt;script&gt;');
   });
 
-  it('escapa atributos injetados via texto', () => {
+  it('atributos injetados via texto continuam texto', () => {
     const out = render('" onmouseover="alert(1)');
-    expect(out).not.toContain('" onmouseover="');
-    expect(out).toContain('&quot;');
+    expect(out.textContent).toBe('" onmouseover="alert(1)');
+    expect(atributosProibidos(out)).toEqual([]);
+    expect(out.querySelectorAll('a')).toHaveLength(0);
+  });
+
+  it('FE-01: payload de URL solta dentro de href não executa (nenhum atributo on*)', () => {
+    const payload = '[Ver jogo](http://a https://h/onmouseover=alert`1`//produto.html?id=1)';
+    const out = render(payload);
+    expect(atributosProibidos(out)).toEqual([]);
+    expect(out.querySelector('a')).toBeNull(); // URL com espaço é inválida → texto literal
+    expect(out.textContent).toBe(payload);
+  });
+
+  it('FE-01: em qualquer entrada, só href/target/rel/style existem nos elementos', () => {
+    const entradas = [
+      '[x](JaVaScRiPt:alert(1))',
+      '[x](data:text/html,<script>alert(1)</script>)',
+      '[x](https://ok/a b onmouseover=1)',
+      '**<img src=x onerror=alert(1)>**',
+      '[<img src=x onerror=alert(1)>](https://ok.com/x)',
+      '## <svg onload=alert(1)>',
+      '- <iframe src="javascript:alert(1)">',
+      'https://h/produto.html?id=1"onmouseover="alert(1)',
+    ];
+    entradas.forEach((e) => {
+      const out = render(e);
+      expect(atributosProibidos(out)).toEqual([]);
+      expect(out.querySelector('img,svg,iframe,script')).toBeNull();
+      [...out.querySelectorAll('a')].forEach((a) => expect(a.getAttribute('href')).toMatch(/^https?:\/\//));
+    });
+  });
+
+  it('[x](JaVaScRiPt:alert(1)) não vira link (esquema em caixa mista)', () => {
+    const out = render('[x](JaVaScRiPt:alert(1))');
+    expect(out.querySelector('a')).toBeNull();
+    expect(out.textContent).toContain('JaVaScRiPt:alert(1');
+  });
+
+  it('[x](data:text/html,...) não vira link', () => {
+    const out = render('[x](data:text/html,<script>alert(1)</script>)');
+    expect(out.querySelector('a')).toBeNull();
+    expect(out.querySelector('script')).toBeNull();
+  });
+
+  it('[x](https://ok/a b onmouseover=1) (espaço na URL) não vira link', () => {
+    const out = render('[x](https://ok/a b onmouseover=1)');
+    expect(out.querySelector('a')).toBeNull();
+    expect(out.textContent).toBe('[x](https://ok/a b onmouseover=1)');
+  });
+
+  it('**<img src=x onerror=alert(1)>** vira <strong> com texto, sem <img>', () => {
+    const out = render('**<img src=x onerror=alert(1)>**');
+    expect(out.querySelector('img')).toBeNull();
+    expect(out.querySelector('strong').textContent).toBe('<img src=x onerror=alert(1)>');
+  });
+
+  it('URL de produto com dígitos e letras não vira <em> (sem "_")', () => {
+    const out = render('https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=3');
+    expect(out.querySelector('em')).toBeNull();
+    expect(out.querySelector('a').getAttribute('href')).toBe('https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=3');
+  });
+
+  it('URL com underscores (https://exemplo.com/a_b_c) não vira <em> e fica intacta', () => {
+    const out = render('Veja https://exemplo.com/a_b_c e snake_case_name');
+    expect(out.querySelector('em')).toBeNull();
+    expect(out.textContent).toBe('Veja https://exemplo.com/a_b_c e snake_case_name');
+  });
+
+  it('URL com _x_ no caminho também não é quebrada em itálico', () => {
+    const out = render('https://exemplo.com/_x_/y');
+    expect(out.querySelector('em')).toBeNull();
+    expect(out.textContent).toBe('https://exemplo.com/_x_/y');
+  });
+
+  it('títulos ##/###, itens de lista e parágrafos geram a estrutura esperada', () => {
+    const out = render('## Título\n### Sub\n- um\n* dois\n\nLinha 1\nLinha 2');
+    const [h2, h3] = out.querySelectorAll('strong');
+    expect(h2.textContent).toBe('Título');
+    expect(h3.textContent).toBe('Sub');
+    const itens = [...out.querySelectorAll('span')].map((e) => e.textContent);
+    expect(itens).toEqual(['• um', '• dois']);
+    const p = out.querySelector('p');
+    expect(p.childNodes[0].textContent).toBe('Linha 1');
+    expect(p.querySelector('br')).not.toBeNull();
+    expect(p.textContent).toBe('Linha 1Linha 2');
+  });
+
+  it('texto vazio ou não-string não quebra', () => {
+    expect(render('').childNodes).toHaveLength(0);
+    expect(render(null).childNodes).toHaveLength(0);
+    expect(render(42).textContent).toBe('42');
   });
 });
 
@@ -475,7 +606,7 @@ describe('renderMarkdownSafe — conversão de Markdown para HTML', () => {
 // obterUsuarioLogado injetado. Obs.: jsdom não implementa `innerText`; o app.js
 // grava nele como propriedade comum, então os testes leem `.innerText` de volta.
 
-function carregarAppReal() {
+function carregarAppReal({ carrinhoInicial } = {}) {
   document.body.innerHTML = `
     <ul id="lista-carrinho"></ul>
     <span id="total-carrinho"></span>
@@ -483,17 +614,26 @@ function carregarAppReal() {
     <aside id="carrinho-lateral"></aside>
     <div id="overlay"></div>`;
   localStorage.clear();
+  if (carrinhoInicial !== undefined) localStorage.setItem('carrinhoCompras', carrinhoInicial);
+
+  // app.js depende de auth.js (obterUsuarioLogado, lerCarrinhoSalvo, normalizarQuantidade): os
+  // dois últimos vêm do auth.js REAL; obterUsuarioLogado é injetado (sessão sempre válida).
+  const authSrc = readFileSync(join(FRONTEND_DIR, 'auth.js'), 'utf-8');
+  const { lerCarrinhoSalvo, normalizarQuantidade } = new Function(
+    `${authSrc}\nreturn { lerCarrinhoSalvo, normalizarQuantidade };`,
+  )();
 
   const src = readFileSync(join(FRONTEND_DIR, 'app.js'), 'utf-8');
-  const factory = new Function('obterUsuarioLogado', `${src}
+  const factory = new Function('obterUsuarioLogado', 'lerCarrinhoSalvo', 'normalizarQuantidade', `${src}
     return {
       get carrinho() { return carrinho; },
       setProdutos(p) { produtosGlobais = p; },
       adicionarAoCarrinho,
+      atualizarCarrinhoHTML,
       adicionarDLCAoCarrinho,
       adicionarAssinaturaAoCarrinho,
     };`);
-  return factory(() => ({ token: 't', email: 'u@test.com' }));
+  return factory(() => ({ token: 't', email: 'u@test.com' }), lerCarrinhoSalvo, normalizarQuantidade);
 }
 
 const textoLista = () => document.getElementById('lista-carrinho').textContent;
@@ -611,7 +751,7 @@ describe('checkout.html — agrupamento preserva a quantidade do carrinho', () =
   const html = readFileSync(join(FRONTEND_DIR, 'checkout.html'), 'utf-8');
 
   it('soma item.quantidade ao agrupar (não reinicia para 1)', () => {
-    expect(html).toContain('existente.quantidade += qtdItem');
+    expect(html).toContain('existente.quantidade = normalizarQuantidade(existente.quantidade + qtdItem)');
     expect(html).toContain('quantidade: qtdItem');
     expect(html).not.toContain('quantidade: 1, _chave');
   });
@@ -641,21 +781,38 @@ describe('app.js — item de DLC no carrinho guarda produtoId e dlcId', () => {
 describe('checkout.html — finalizarCompra trava duplo envio com sessionStorage', () => {
   const html = readFileSync(join(FRONTEND_DIR, 'checkout.html'), 'utf-8');
   const fonte = html.match(/async function finalizarCompra\(event\) \{[\s\S]*?\n        \}/);
+  // Constantes + helpers de idempotência que antecedem finalizarCompra no script real.
+  const blocoIdempotencia = html.slice(html.indexOf('const CHAVE_IDEMPOTENCIA'), html.indexOf('async function finalizarCompra'));
+  const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const nodeCrypto = require('crypto');
+
+  const ok202 = (extra = {}) => ({ ok: true, status: 202, json: async () => ({ orderId: 'abc', status: 'PENDENTE', ...extra }) });
+  const resp = (status, corpo) => ({ ok: status >= 200 && status < 300, status, json: async () => corpo });
+  const naoJson = (status) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => { throw new SyntaxError('Unexpected token < in JSON at position 0'); },
+  });
 
   // Executa o finalizarCompra REAL num contexto vm com DOM, fetch e storages falsos.
-  function montar({ fetchImpl, flagInicial } = {}) {
+  function montar({ fetchImpl, flagInicial, metodoPix = true, itens, cryptoImpl } = {}) {
     const sessao = new Map(flagInicial !== undefined ? [['checkoutEmAndamento', flagInicial]] : []);
     const btn = { disabled: false, textContent: '' };
-    const modal = { insertAdjacentHTML: jest.fn(), classList: { add: jest.fn() } };
+    const modal = { appendChild: jest.fn(), classList: { add: jest.fn() } };
+    const estado = { metodoPix };
     const ctx = {
       totalBruto: 100,
-      itensAgrupadosGlobais: [{ id: 1, quantidade: 1 }],
+      itensAgrupadosGlobais: itens || [{ id: 1, quantidade: 1 }],
       montarItemPedido: (i) => i,
       obterUsuarioLogado: () => ({ token: 'tok', email: 'u@x.com' }),
       carregarConfig: async () => ({ apiUrl: 'https://api.test' }),
-      fetch: jest.fn(fetchImpl || (async () => ({ ok: true, json: async () => ({ orderId: 'abc' }) }))),
+      fetch: jest.fn(fetchImpl || (async () => ok202())),
       alert: jest.fn(),
-      setTimeout: jest.fn(),
+      setTimeout: jest.fn(() => 1),
+      clearTimeout: jest.fn(),
+      AbortController,
+      console: { error: jest.fn() },
+      crypto: cryptoImpl || { randomUUID: () => nodeCrypto.randomUUID() },
       window: { location: { href: '' } },
       sessionStorage: {
         getItem: (k) => (sessao.has(k) ? sessao.get(k) : null),
@@ -664,21 +821,25 @@ describe('checkout.html — finalizarCompra trava duplo envio com sessionStorage
       },
       localStorage: { removeItem: jest.fn() },
       document: {
+        createElement: () => ({ style: {}, textContent: '' }),
         getElementById: (id) => {
           if (id === 'btn-confirmar') return btn;
-          if (id === 'metodo-pix') return { checked: true };
+          if (id === 'metodo-pix') return { get checked() { return estado.metodoPix; } };
           return modal;
         },
       },
     };
     vm.createContext(ctx);
-    vm.runInContext(fonte[0], ctx);
+    vm.runInContext(`${blocoIdempotencia}\n${fonte[0]}`, ctx);
     const evento = { preventDefault: jest.fn() };
-    return { ctx, sessao, btn, enviar: () => ctx.finalizarCompra(evento) };
+    const enviar = () => ctx.finalizarCompra(evento);
+    const corpo = (n) => JSON.parse(ctx.fetch.mock.calls[n][1].body);
+    return { ctx, sessao, btn, modal, estado, enviar, corpo };
   }
 
   it('o trecho existe em checkout.html', () => {
     expect(fonte).not.toBeNull();
+    expect(blocoIdempotencia).toContain('function gerarUuidV4');
   });
 
   it('marca a flag durante a requisição e limpa ao receber resposta', async () => {
@@ -686,7 +847,7 @@ describe('checkout.html — finalizarCompra trava duplo envio com sessionStorage
     const t = montar({
       fetchImpl: async () => {
         flagDuranteFetch = t.sessao.get('checkoutEmAndamento');
-        return { ok: true, json: async () => ({ orderId: 'abc' }) };
+        return ok202();
       },
     });
     await t.enviar();
@@ -710,17 +871,238 @@ describe('checkout.html — finalizarCompra trava duplo envio com sessionStorage
   });
 
   it('limpa a flag em caso de erro de rede e reabilita o botão', async () => {
-    const t = montar({ fetchImpl: async () => { throw new Error('offline'); } });
+    const t = montar({ fetchImpl: async () => { throw new TypeError('Failed to fetch'); } });
     await t.enviar();
     expect(t.sessao.has('checkoutEmAndamento')).toBe(false);
     expect(t.btn.disabled).toBe(false);
   });
 
-  it('limpa a flag quando a API responde erro (HTTP 4xx/5xx)', async () => {
-    const t = montar({ fetchImpl: async () => ({ ok: false, json: async () => ({ message: 'x' }) }) });
+  it('limpa a flag quando a API responde erro 400 e mostra a mensagem do servidor', async () => {
+    const t = montar({ fetchImpl: async () => resp(400, { message: 'Pedido excede o limite de 200 unidades.' }) });
     await t.enviar();
     expect(t.sessao.has('checkoutEmAndamento')).toBe(false);
-    expect(t.ctx.alert).toHaveBeenCalledWith('Falha ao finalizar pedido: x');
+    expect(t.ctx.alert).toHaveBeenCalledWith('Pedido excede o limite de 200 unidades.');
+    expect(t.btn.disabled).toBe(false);
+  });
+
+  // ── FE-02: idempotência ────────────────────────────────────────────────────
+
+  it('envia idempotencyKey UUID v4 junto com itens e metodoPagamento', async () => {
+    const t = montar();
+    await t.enviar();
+    const corpo = t.corpo(0);
+    expect(corpo.idempotencyKey).toMatch(UUID_V4);
+    expect(corpo.metodoPagamento).toBe('pix');
+    expect(corpo.itens).toEqual([{ id: 1, quantidade: 1 }]);
+    expect(Object.keys(corpo).sort()).toEqual(['idempotencyKey', 'itens', 'metodoPagamento']);
+  });
+
+  it('sem crypto.randomUUID usa crypto.getRandomValues e ainda gera UUID v4', async () => {
+    const t = montar({
+      cryptoImpl: { getRandomValues: (arr) => { for (let i = 0; i < arr.length; i++) arr[i] = (i * 37 + 11) & 0xff; return arr; } },
+    });
+    await t.enviar();
+    expect(t.corpo(0).idempotencyKey).toMatch(UUID_V4);
+  });
+
+  it('guarda a chave no sessionStorage associada à assinatura do carrinho', async () => {
+    const t = montar({ fetchImpl: async () => resp(503, { message: 'indisponível', orderId: 'o1' }) });
+    await t.enviar();
+    const salvo = JSON.parse(t.sessao.get('checkoutIdempotencyKey'));
+    expect(salvo.chave).toBe(t.corpo(0).idempotencyKey);
+    expect(JSON.parse(salvo.assinatura)).toEqual({ itens: [{ id: 1, quantidade: 1 }], metodoPagamento: 'pix' });
+  });
+
+  it.each([
+    ['503 (pedido registrado, processamento indisponível)', () => resp(503, { message: 'x', orderId: 'o1' })],
+    ['5xx', () => resp(500, { message: 'erro' })],
+    ['resposta não-JSON (502)', () => naoJson(502)],
+    ['erro de rede', () => { throw new TypeError('Failed to fetch'); }],
+  ])('reaproveita a MESMA chave após %s', async (_rotulo, falha) => {
+    const t = montar({ fetchImpl: async () => falha() });
+    await t.enviar();
+    await t.enviar();
+    expect(t.ctx.fetch).toHaveBeenCalledTimes(2);
+    expect(t.corpo(1).idempotencyKey).toBe(t.corpo(0).idempotencyKey);
+    expect(t.btn.disabled).toBe(false);
+  });
+
+  it('timeout (25 s via AbortController) reaproveita a mesma chave e avisa que não duplica', async () => {
+    let n = 0;
+    const t = montar({
+      fetchImpl: (url, opts) => {
+        n += 1;
+        if (n > 1) return Promise.resolve(ok202({ duplicado: true }));
+        return new Promise((_, rej) => opts.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+      },
+    });
+    const p1 = t.enviar();
+    await new Promise((r) => setTimeout(r, 0));
+    const [disparar, ms] = t.ctx.setTimeout.mock.calls[0];
+    expect(ms).toBe(25000);
+    disparar();
+    await p1;
+    expect(t.ctx.alert.mock.calls[0][0]).toMatch(/pode ter sido registrado.*não vai duplicá-lo/);
+    expect(t.ctx.clearTimeout).toHaveBeenCalled();
+    expect(t.sessao.has('checkoutEmAndamento')).toBe(false);
+
+    await t.enviar(); // reenvio com a mesma chave → servidor responde duplicado:true = sucesso
+    expect(t.corpo(1).idempotencyKey).toBe(t.corpo(0).idempotencyKey);
+    expect(t.modal.classList.add).toHaveBeenCalledWith('ativo');
+  });
+
+  it('chave NOVA após sucesso (carrinho já limpo): o próximo pedido não reaproveita', async () => {
+    const t = montar();
+    await t.enviar();
+    expect(t.sessao.has('checkoutIdempotencyKey')).toBe(false);
+    expect(t.ctx.localStorage.removeItem).toHaveBeenCalledWith('carrinhoCompras');
+    await t.enviar();
+    expect(t.corpo(1).idempotencyKey).not.toBe(t.corpo(0).idempotencyKey);
+  });
+
+  it('reenvio duplicado:true (mesmo orderId) é tratado como sucesso', async () => {
+    const t = montar({ fetchImpl: async () => ok202({ duplicado: true }) });
+    await t.enviar();
+    expect(t.modal.classList.add).toHaveBeenCalledWith('ativo');
+    expect(t.ctx.alert).not.toHaveBeenCalled();
+  });
+
+  it('chave NOVA após 409 (chave de outro usuário)', async () => {
+    let n = 0;
+    const t = montar({ fetchImpl: async () => (++n === 1 ? resp(409, { message: 'conflito' }) : resp(503, {})) });
+    await t.enviar();
+    expect(t.sessao.has('checkoutIdempotencyKey')).toBe(false);
+    await t.enviar();
+    expect(t.corpo(1).idempotencyKey).not.toBe(t.corpo(0).idempotencyKey);
+  });
+
+  it('chave NOVA quando o carrinho muda entre as tentativas', async () => {
+    const t = montar({ fetchImpl: async () => resp(503, {}) });
+    await t.enviar();
+    t.ctx.itensAgrupadosGlobais = [{ id: 1, quantidade: 2 }];
+    await t.enviar();
+    expect(t.corpo(1).idempotencyKey).not.toBe(t.corpo(0).idempotencyKey);
+  });
+
+  it('chave NOVA quando o método de pagamento muda', async () => {
+    const t = montar({ fetchImpl: async () => resp(503, {}) });
+    await t.enviar();
+    t.estado.metodoPix = false;
+    await t.enviar();
+    expect(t.corpo(1).idempotencyKey).not.toBe(t.corpo(0).idempotencyKey);
+    expect(t.corpo(1).metodoPagamento).toBe('cartao');
+  });
+
+  it('valor corrompido no sessionStorage não derruba o envio: gera chave nova', async () => {
+    const t = montar();
+    t.sessao.set('checkoutIdempotencyKey', '{quebrado');
+    await t.enviar();
+    expect(t.corpo(0).idempotencyKey).toMatch(UUID_V4);
+  });
+
+  it('a flag de envio só é limpa DEPOIS de terminar a leitura do JSON', async () => {
+    let flagDuranteJson = null;
+    const t = montar({
+      fetchImpl: async () => ({
+        ok: true,
+        status: 202,
+        json: async () => {
+          await new Promise((r) => setTimeout(r, 0));
+          flagDuranteJson = t.sessao.has('checkoutEmAndamento');
+          return { orderId: 'abc' };
+        },
+      }),
+    });
+    await t.enviar();
+    expect(flagDuranteJson).toBe(true);
+    expect(t.sessao.has('checkoutEmAndamento')).toBe(false);
+  });
+
+  it('a flag também só é limpa depois que o parse do JSON FALHA', async () => {
+    let flagDuranteJson = null;
+    const t = montar({
+      fetchImpl: async () => ({
+        ok: false,
+        status: 502,
+        json: async () => {
+          await new Promise((r) => setTimeout(r, 0));
+          flagDuranteJson = t.sessao.has('checkoutEmAndamento');
+          throw new SyntaxError('Unexpected token <');
+        },
+      }),
+    });
+    await t.enviar();
+    expect(flagDuranteJson).toBe(true);
+    expect(t.sessao.has('checkoutEmAndamento')).toBe(false);
+  });
+
+  it('401 redireciona para login.html?redirect=checkout.html sem apagar o carrinho', async () => {
+    const t = montar({ fetchImpl: async () => resp(401, { message: 'Unauthorized' }) });
+    await t.enviar();
+    expect(t.ctx.window.location.href).toBe('login.html?redirect=checkout.html');
+    expect(t.ctx.localStorage.removeItem).not.toHaveBeenCalled();
+    expect(t.sessao.has('checkoutEmAndamento')).toBe(false);
+  });
+
+  it('2xx não-JSON: não limpa o carrinho, mantém a chave e explica que reenviar não duplica', async () => {
+    const t = montar({ fetchImpl: async () => naoJson(200) });
+    await t.enviar();
+    expect(t.ctx.localStorage.removeItem).not.toHaveBeenCalled();
+    expect(t.modal.classList.add).not.toHaveBeenCalled();
+    expect(t.sessao.has('checkoutIdempotencyKey')).toBe(true);
+    const msg = t.ctx.alert.mock.calls[0][0];
+    expect(msg).toMatch(/pode ter sido registrado/);
+    expect(msg).toMatch(/não será duplicado/);
+    expect(msg).not.toMatch(/Unexpected|SyntaxError|JSON/);
+    expect(t.btn.disabled).toBe(false);
+  });
+
+  it('mensagens ao usuário nunca expõem err.message técnico (FE-15)', async () => {
+    const t = montar({ fetchImpl: async () => { throw new TypeError('NetworkError when attempting to fetch resource.'); } });
+    await t.enviar();
+    const msg = t.ctx.alert.mock.calls[0][0];
+    expect(msg).not.toMatch(/NetworkError|TypeError|fetch resource/);
+    expect(t.ctx.console.error).toHaveBeenCalled();
+    // o log técnico não carrega token nem e-mail
+    expect(JSON.stringify(t.ctx.console.error.mock.calls)).not.toMatch(/tok|u@x\.com/);
+  });
+
+  it('400 com mensagem enorme/ausente cai numa mensagem amigável padrão', async () => {
+    const t = montar({ fetchImpl: async () => resp(400, { message: 'x'.repeat(500) }) });
+    await t.enviar();
+    expect(t.ctx.alert.mock.calls[0][0]).toMatch(/Revise o carrinho/);
+  });
+
+  it('503 mantém a chave e informa que o pedido foi registrado', async () => {
+    const t = montar({ fetchImpl: async () => resp(503, { message: 'indisponível', orderId: 'o1' }) });
+    await t.enviar();
+    expect(t.ctx.alert.mock.calls[0][0]).toMatch(/foi registrado/);
+    expect(t.sessao.has('checkoutIdempotencyKey')).toBe(true);
+    expect(t.ctx.localStorage.removeItem).not.toHaveBeenCalled();
+  });
+
+  it('FE-11: soma acima de 200 unidades bloqueia o envio ANTES do fetch (sem marcar a flag)', async () => {
+    const t = montar({ itens: [{ id: 1, quantidade: 99 }, { id: 2, quantidade: 99 }, { id: 3, quantidade: 3 }] });
+    await t.enviar();
+    expect(t.ctx.fetch).not.toHaveBeenCalled();
+    expect(t.ctx.alert.mock.calls[0][0]).toMatch(/limite é de 200/);
+    expect(t.sessao.has('checkoutEmAndamento')).toBe(false);
+    expect(t.btn.disabled).toBe(false);
+  });
+
+  it('FE-11: exatamente 200 unidades ainda pode ser enviado', async () => {
+    const t = montar({ itens: [{ id: 1, quantidade: 99 }, { id: 2, quantidade: 99 }, { id: 3, quantidade: 2 }] });
+    await t.enviar();
+    expect(t.ctx.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('o número de protocolo entra como texto (orderId do servidor não vira HTML)', async () => {
+    const t = montar({ fetchImpl: async () => ok202({ orderId: '<img src=x onerror=alert(1)>' }) });
+    const criados = [];
+    t.ctx.document.createElement = () => { const el = { style: {}, textContent: '' }; criados.push(el); return el; };
+    await t.enviar();
+    expect(criados[0].textContent).toBe('Protocolo: <img src=x onerror=alert(1)>');
+    expect(t.modal.appendChild).toHaveBeenCalledWith(criados[0]);
   });
 });
 
@@ -778,5 +1160,87 @@ describe('checkout.html — montarItemPedido (payload do POST /orders)', () => {
 
   it('finalizarCompra monta os itens com montarItemPedido (não descarta campos no payload)', () => {
     expect(html).toContain('itensAgrupadosGlobais.map(montarItemPedido)');
+  });
+});
+
+// ─── FE-03 / FE-09/10/11/12: app.js real (carrinho relido do storage, quantidade, JSON ruim) ───
+
+describe('app.js — carrinho é relido do localStorage antes de cada mutação (abas antigas)', () => {
+  const salvo = () => JSON.parse(localStorage.getItem('carrinhoCompras'));
+  const PRODUTOS_2 = [
+    { id: 1, nome: 'Elden Ring', preco: 100, tipo: 'jogo' },
+    { id: 2, nome: 'Tyranny', preco: 50, tipo: 'jogo' },
+  ];
+
+  it('aba A carregada com 1 item; outra aba comprou (storage = []); A adiciona outro → só o novo produto', () => {
+    const app = carregarAppReal({ carrinhoInicial: JSON.stringify([{ ...PRODUTOS_2[0], quantidade: 1 }]) });
+    app.setProdutos(PRODUTOS_2);
+    expect(app.carrinho).toHaveLength(1);
+
+    localStorage.setItem('carrinhoCompras', '[]'); // compra finalizada em outra aba
+    app.adicionarAoCarrinho(2);
+
+    expect(salvo().map((i) => i.id)).toEqual([2]); // o item antigo NÃO ressuscita
+    expect(app.carrinho.map((i) => i.id)).toEqual([2]);
+  });
+
+  it('item adicionado em outra aba é preservado quando esta aba adiciona outro', () => {
+    const app = carregarAppReal({ carrinhoInicial: '[]' });
+    app.setProdutos(PRODUTOS_2);
+    localStorage.setItem('carrinhoCompras', JSON.stringify([{ ...PRODUTOS_2[0], quantidade: 2 }]));
+
+    app.adicionarAoCarrinho(2);
+
+    expect(salvo().map((i) => [i.id, i.quantidade])).toEqual([[1, 2], [2, 1]]);
+  });
+
+  it('DLC e assinatura também partem do storage atual', () => {
+    const app = carregarAppReal({ carrinhoInicial: JSON.stringify([{ ...PRODUTOS_2[0], quantidade: 1 }]) });
+    app.setProdutos([{
+      id: 3, nome: 'BG3', preco: 100, tipo: 'jogo', dlcs: [{ id: 'dlc1', nome: 'Deluxe', preco: 20 }],
+    }]);
+    localStorage.setItem('carrinhoCompras', '[]');
+
+    app.adicionarDLCAoCarrinho(3, 'dlc1');
+
+    expect(salvo().map((i) => i.id)).toEqual(['3-dlc1']);
+  });
+});
+
+describe('app.js — quantidade normalizada e carrinho corrompido', () => {
+  it('quantidade inválida/fracionada/enorme no storage é exibida normalizada (1..99)', () => {
+    const app = carregarAppReal({
+      carrinhoInicial: JSON.stringify([
+        { id: 1, nome: 'A', preco: 10, quantidade: 'abc' },
+        { id: 2, nome: 'B', preco: 10, quantidade: -3 },
+        { id: 3, nome: 'C', preco: 10, quantidade: 2.9 },
+        { id: 4, nome: 'D', preco: 1, quantidade: 150 },
+        { id: 5, nome: 'E', preco: 10, quantidade: 0 },
+      ]),
+    });
+    app.setProdutos([]);
+    // força um redesenho a partir do carrinho carregado
+    app.atualizarCarrinhoHTML();
+
+    expect(contadorTexto()).toBe(String(1 + 1 + 2 + 99 + 1));
+    expect(totalTexto()).toBe(`R$ ${(10 + 10 + 20 + 99 + 10).toFixed(2).replace('.', ',')}`);
+  });
+
+  it('incrementar além de 99 unidades fica em 99', () => {
+    const app = carregarAppReal({ carrinhoInicial: JSON.stringify([{ id: 1, nome: 'A', preco: 1, tipo: 'jogo', quantidade: 99 }]) });
+    app.setProdutos([{ id: 1, nome: 'A', preco: 1, tipo: 'jogo' }]);
+    app.adicionarAoCarrinho(1);
+    expect(JSON.parse(localStorage.getItem('carrinhoCompras'))[0].quantidade).toBe(99);
+  });
+
+  it.each(['{quebrado', '{"a":1}', '"texto"', '42', 'null'])('carrinhoCompras=%s vira carrinho vazio e é removido', (ruim) => {
+    const app = carregarAppReal({ carrinhoInicial: ruim });
+    expect(app.carrinho).toEqual([]);
+    expect(localStorage.getItem('carrinhoCompras')).toBeNull();
+  });
+
+  it('lista com itens que não são objetos descarta só os inválidos', () => {
+    const app = carregarAppReal({ carrinhoInicial: JSON.stringify([null, 5, 'x', { id: 1, nome: 'A', preco: 1 }]) });
+    expect(app.carrinho).toHaveLength(1);
   });
 });

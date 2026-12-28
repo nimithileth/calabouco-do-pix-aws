@@ -21,6 +21,24 @@ import * as cloudwatchActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as path from 'path';
 
+/**
+ * Interpreta o contexto `aiReservedConcurrency`.
+ * undefined -> 3 (padrão); 'off'/'none'/'0' -> undefined (sem reserva); inteiro 1..50 -> N.
+ */
+export function resolveAiReservedConcurrency(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return 3;
+  const s = String(raw).trim().toLowerCase();
+  if (s === 'off' || s === 'none' || s === '0') return undefined;
+  if (!/^\d+$/.test(s)) {
+    throw new Error(`Contexto aiReservedConcurrency inválido: "${raw}". Use inteiro 1..50, 'off' ou 'none'.`);
+  }
+  const n = Number(s);
+  if (n < 1 || n > 50) {
+    throw new Error(`Contexto aiReservedConcurrency fora do intervalo 1..50: ${n}.`);
+  }
+  return n;
+}
+
 export class InfraStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -145,7 +163,8 @@ export class InfraStack extends cdk.Stack {
         EVENT_BUS_NAME: eventBus.eventBusName,
       },
     });
-    ordersTable.grantWriteData(createOrderFn);
+    // createOrder faz GetItem (idempotência) e PutItem na tabela de pedidos.
+    ordersTable.grantReadWriteData(createOrderFn);
     productsTable.grantReadData(createOrderFn);
     eventBus.grantPutEventsTo(createOrderFn);
 
@@ -196,12 +215,21 @@ export class InfraStack extends cdk.Stack {
       ],
     });
 
+    // Concorrência reservada nas Lambdas que chamam o Bedrock (limita paralelismo e custo).
+    // RISCO: em contas novas o limite total de concorrência pode ser 10, e a AWS exige que o
+    // "unreserved" fique >= 10. Reservar demais FAZ O DEPLOY FALHAR. Por isso é configurável:
+    //   cdk deploy -c aiReservedConcurrency=off  -> não reserva (desliga)
+    //   cdk deploy -c aiReservedConcurrency=5    -> usa 5 nas duas funções (inteiro 1..50)
+    // Padrão (sem contexto): 3 em cada função.
+    const aiReservedConcurrency = resolveAiReservedConcurrency(this.node.tryGetContext('aiReservedConcurrency'));
+
     const semanticSearchFn = new lambda.Function(this, 'SemanticSearchFn', {
       runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'semanticSearch.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
       timeout: cdk.Duration.seconds(29),
       memorySize: 512,
+      reservedConcurrentExecutions: aiReservedConcurrency,
       environment: {
         AWS_REGION_OVERRIDE: this.region,
         EMBED_MODEL_ID: 'amazon.titan-embed-text-v2:0',
@@ -215,6 +243,7 @@ export class InfraStack extends cdk.Stack {
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
       timeout: cdk.Duration.seconds(29),
       memorySize: 512,
+      reservedConcurrentExecutions: aiReservedConcurrency,
       environment: {
         AWS_REGION_OVERRIDE: this.region,
         EMBED_MODEL_ID: 'amazon.titan-embed-text-v2:0',
@@ -244,6 +273,12 @@ export class InfraStack extends cdk.Stack {
       cfnDefaultStage.defaultRouteSettings = {
         throttlingRateLimit: 50,   // requisições/segundo em regime estacionário
         throttlingBurstLimit: 100, // pico máximo de requisições simultâneas
+      };
+      // Limites mais baixos por rota nas rotas públicas que chamam o Bedrock.
+      // A chave precisa ser idêntica ao RouteKey da rota ("<METODO> <path>").
+      cfnDefaultStage.routeSettings = {
+        'POST /chat': { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 },
+        'GET /search': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
       };
     }
 
@@ -289,7 +324,8 @@ export class InfraStack extends cdk.Stack {
 
     new s3deploy.BucketDeployment(this, 'DeployFrontend', {
       sources: [
-        s3deploy.Source.asset(path.join(__dirname, '../../frontend')),
+        // Exclui os testes do frontend (node_modules/arquivos de teste) da publicação.
+        s3deploy.Source.asset(path.join(__dirname, '../../frontend'), { exclude: ['__tests__', '__tests__/**'] }),
         s3deploy.Source.jsonData('config.json', {
           apiUrl: httpApi.apiEndpoint,
           userPoolId: userPool.userPoolId,
@@ -337,18 +373,31 @@ export class InfraStack extends cdk.Stack {
 
     const api5xxAlarm = new cloudwatch.Alarm(this, 'Api5xxAlarm', {
       alarmName: 'CalaboucoApi5xx',
-      metric: new cloudwatch.Metric({ namespace: 'AWS/ApiGateway', metricName: '5XXError', dimensionsMap: { ApiId: httpApi.apiId }, period: cdk.Duration.minutes(1), statistic: 'Sum' }),
+      // HTTP API publica '5xx'; a métrica '5XXError' é de REST API e nunca dispara aqui.
+      metric: httpApi.metricServerError({ period: cdk.Duration.minutes(1), statistic: 'Sum' }),
       threshold: 1,
       comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
       evaluationPeriods: 1,
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
 
-    [dlqAlarm, processOrderErrorsAlarm, createOrderErrorsAlarm, semanticSearchErrorsAlarm, chatRagErrorsAlarm, api5xxAlarm]
+    // Detecta abuso cedo: muitas invocações do chat (Bedrock) em 5 minutos.
+    const chatRagInvocationsAlarm = new cloudwatch.Alarm(this, 'ChatRagInvocationsAlarm', {
+      alarmName: 'CalaboucoChatRagInvocations',
+      metric: chatRagFn.metricInvocations({ period: cdk.Duration.minutes(5), statistic: 'Sum' }),
+      threshold: 300,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 1,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+
+    [dlqAlarm, processOrderErrorsAlarm, createOrderErrorsAlarm, semanticSearchErrorsAlarm, chatRagErrorsAlarm, api5xxAlarm, chatRagInvocationsAlarm]
       .forEach((a) => a.addAlarmAction(snsAction));
 
     // ─── 10. AWS Budget ───────────────────────────────────────────────────────
 
+    // O budget é apenas de ALERTA (e-mail): NÃO bloqueia nem limita gastos.
+    // Sem Budget Actions automáticas (exigiriam roles/IAM extras e podem quebrar o deploy).
     new cdk.CfnResource(this, 'CalaboucoBudget', {
       type: 'AWS::Budgets::Budget',
       properties: {
@@ -361,6 +410,10 @@ export class InfraStack extends cdk.Stack {
         NotificationsWithSubscribers: [
           {
             Notification: { NotificationType: 'ACTUAL', ComparisonOperator: 'GREATER_THAN', Threshold: 80, ThresholdType: 'PERCENTAGE' },
+            Subscribers: [{ SubscriptionType: 'EMAIL', Address: alertEmailParam.valueAsString }],
+          },
+          {
+            Notification: { NotificationType: 'ACTUAL', ComparisonOperator: 'GREATER_THAN', Threshold: 100, ThresholdType: 'PERCENTAGE' },
             Subscribers: [{ SubscriptionType: 'EMAIL', Address: alertEmailParam.valueAsString }],
           },
           {

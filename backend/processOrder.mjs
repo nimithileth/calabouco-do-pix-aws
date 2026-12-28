@@ -16,6 +16,12 @@ export const handler = async (event) => {
         console.log(`Processando pedido ${pedido.orderId}...`);
 
         // Uma chave por UNIDADE comprada (quantidade 3 → 3 chaves distintas), não por linha.
+        // Tamanho: cada entrada pesa ~ 4 ("item") + 13 ("chaveAtivacao") + 17 ("PIX-XXXXXX-XXXXXX")
+        // + nome (≤ ~120 B) + ~6 B de overhead ≈ 160 B. Com o teto de 200 unidades de createOrder
+        // (MAX_UNIDADES_POR_PEDIDO) são ~32 KB, bem abaixo do limite de 400 KB por item do DynamoDB.
+        // Idempotência: as chaves só são gravadas pelo UpdateCommand condicional abaixo
+        // (status ausente ou PENDING); reentrega do evento cai em ConditionalCheckFailed e as
+        // chaves recém-geradas são descartadas.
         const chavesGeradas = (pedido.itens || []).flatMap((item) => {
             const qtd = Math.max(1, Number(item.quantidade) || 1);
             return Array.from({ length: qtd }, () => ({

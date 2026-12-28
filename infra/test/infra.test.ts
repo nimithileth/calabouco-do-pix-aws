@@ -18,14 +18,23 @@
 
 import * as cdk from 'aws-cdk-lib';
 import { Template, Match } from 'aws-cdk-lib/assertions';
-import { InfraStack } from '../lib/infra-stack';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { InfraStack, resolveAiReservedConcurrency } from '../lib/infra-stack';
 
 let template: Template;
+let assemblyDir: string;
 
 beforeAll(() => {
-  const app = new cdk.App();
+  assemblyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'infra-test-asm-'));
+  const app = new cdk.App({ outdir: assemblyDir });
   const stack = new InfraStack(app, 'TestStack');
   template = Template.fromStack(stack);
+});
+
+afterAll(() => {
+  fs.rmSync(assemblyDir, { recursive: true, force: true });
 });
 
 // ─── DynamoDB ────────────────────────────────────────────────────────────────
@@ -419,10 +428,50 @@ describe('Observabilidade (RF-05)', () => {
     });
   });
 
-  it('cria exactamente 4 alarmes CloudWatch', () => {
-    // 4 originais + 2 novos de IA = 6 total
+  it('cria exatamente 7 alarmes CloudWatch', () => {
+    // DLQ + 4 erros de Lambda + 5xx da API + invocações do chat = 7
+    template.resourceCountIs('AWS::CloudWatch::Alarm', 7);
+  });
+
+  it('IN-02: alarme 5xx usa a métrica 5xx do HTTP API (namespace AWS/ApiGateway, dimensão ApiId)', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'CalaboucoApi5xx',
+      MetricName: '5xx',
+      Namespace: 'AWS/ApiGateway',
+      Dimensions: Match.arrayWith([Match.objectLike({ Name: 'ApiId' })]),
+      Statistic: 'Sum',
+      Period: 60,
+    });
+  });
+
+  it('IN-02: nenhum alarme usa a métrica 5XXError (REST API)', () => {
     const alarms = template.findResources('AWS::CloudWatch::Alarm');
-    expect(Object.keys(alarms).length).toBeGreaterThanOrEqual(4);
+    Object.values(alarms).forEach((a: any) => {
+      expect(a.Properties.MetricName).not.toBe('5XXError');
+    });
+  });
+
+  it('IN-01d: alarme de invocações da chatRag (Sum, 5 min, > 300) notifica o SNS', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'CalaboucoChatRagInvocations',
+      MetricName: 'Invocations',
+      Namespace: 'AWS/Lambda',
+      Statistic: 'Sum',
+      Period: 300,
+      Threshold: 300,
+      ComparisonOperator: 'GreaterThanThreshold',
+      EvaluationPeriods: 1,
+      AlarmActions: Match.anyValue(),
+    });
+  });
+
+  it('IN-01c: budget notifica ACTUAL 80%, ACTUAL 100% e FORECASTED 100%', () => {
+    const budgets = template.findResources('AWS::Budgets::Budget');
+    const props: any = Object.values(budgets)[0].Properties;
+    const sig = props.NotificationsWithSubscribers.map(
+      (n: any) => `${n.Notification.NotificationType}:${n.Notification.Threshold}`,
+    );
+    expect(sig).toEqual(expect.arrayContaining(['ACTUAL:80', 'ACTUAL:100', 'FORECASTED:100']));
   });
 
   it('alarme da DLQ tem threshold >= 1', () => {
@@ -572,6 +621,107 @@ describe('Throttling e Stage (RF-SEC-03)', () => {
     const stage = Object.values(stages)[0] as any;
     expect(stage.Properties.DefaultRouteSettings.ThrottlingRateLimit).toBeGreaterThan(0);
     expect(stage.Properties.DefaultRouteSettings.ThrottlingBurstLimit).toBeGreaterThan(0);
+  });
+});
+
+describe('IN-01 — custo Bedrock nas rotas públicas', () => {
+  it('RouteSettings: POST /chat 2/5 e GET /search 5/10; default 50/100 mantido', () => {
+    template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+      StageName: '$default',
+      DefaultRouteSettings: { ThrottlingRateLimit: 50, ThrottlingBurstLimit: 100 },
+      RouteSettings: {
+        'POST /chat': { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 },
+        'GET /search': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
+      },
+    });
+  });
+
+  it('as chaves de RouteSettings batem com RouteKey de rotas existentes', () => {
+    const stage: any = Object.values(
+      template.findResources('AWS::ApiGatewayV2::Stage', { Properties: { StageName: '$default' } }),
+    )[0];
+    const routeKeys = Object.values(template.findResources('AWS::ApiGatewayV2::Route'))
+      .map((r: any) => r.Properties.RouteKey);
+    Object.keys(stage.Properties.RouteSettings).forEach((k) => expect(routeKeys).toContain(k));
+  });
+
+  it('chatRag e semanticSearch têm reservedConcurrentExecutions=3 por padrão', () => {
+    ['chatRag.handler', 'semanticSearch.handler'].forEach((handler) => {
+      template.hasResourceProperties('AWS::Lambda::Function', {
+        Handler: handler,
+        ReservedConcurrentExecutions: 3,
+      });
+    });
+  });
+
+  it('as demais Lambdas não têm concorrência reservada', () => {
+    const fns = template.findResources('AWS::Lambda::Function', {
+      Properties: { Runtime: 'nodejs22.x' },
+    });
+    Object.values(fns).forEach((f: any) => {
+      if (!['chatRag.handler', 'semanticSearch.handler'].includes(f.Properties.Handler)) {
+        expect(f.Properties.ReservedConcurrentExecutions).toBeUndefined();
+      }
+    });
+  });
+
+  it('contexto aiReservedConcurrency=off remove a concorrência reservada', () => {
+    const app = new cdk.App({ context: { aiReservedConcurrency: 'off' } });
+    const t = Template.fromStack(new InfraStack(app, 'OffStack'));
+    const fns = t.findResources('AWS::Lambda::Function');
+    Object.values(fns).forEach((f: any) => {
+      expect(f.Properties.ReservedConcurrentExecutions).toBeUndefined();
+    });
+  });
+
+  it('contexto aiReservedConcurrency inválido falha no synth com erro claro', () => {
+    const app = new cdk.App({ context: { aiReservedConcurrency: '99' } });
+    expect(() => new InfraStack(app, 'BadStack')).toThrow(/aiReservedConcurrency/);
+  });
+
+  it('resolveAiReservedConcurrency: padrão, off/none/0, números e inválidos', () => {
+    expect(resolveAiReservedConcurrency(undefined)).toBe(3);
+    expect(resolveAiReservedConcurrency('off')).toBeUndefined();
+    expect(resolveAiReservedConcurrency('none')).toBeUndefined();
+    expect(resolveAiReservedConcurrency('0')).toBeUndefined();
+    expect(resolveAiReservedConcurrency('5')).toBe(5);
+    expect(resolveAiReservedConcurrency(7)).toBe(7);
+    expect(() => resolveAiReservedConcurrency('51')).toThrow(/1\.\.50/);
+    expect(() => resolveAiReservedConcurrency('abc')).toThrow(/inválido/);
+    expect(() => resolveAiReservedConcurrency('2.5')).toThrow(/inválido/);
+    expect(() => resolveAiReservedConcurrency('-1')).toThrow(/inválido/);
+  });
+});
+
+// ─── IN-03 — publicação do frontend ───────────────────────────────────────────
+
+describe('IN-03 — asset do frontend', () => {
+  it('o asset publicado contém index.html e app.js, mas não __tests__', () => {
+    const dirs = fs.readdirSync(assemblyDir)
+      .filter((d) => d.startsWith('asset.'))
+      .map((d) => path.join(assemblyDir, d))
+      .filter((d) => fs.statSync(d).isDirectory());
+    const frontendDirs = dirs.filter((d) =>
+      fs.existsSync(path.join(d, 'index.html')) && fs.existsSync(path.join(d, 'app.js')));
+    expect(frontendDirs.length).toBeGreaterThanOrEqual(1);
+    frontendDirs.forEach((d) => {
+      expect(fs.existsSync(path.join(d, '__tests__'))).toBe(false);
+    });
+  });
+});
+
+// ─── IN-04 — createOrder lê a tabela de pedidos ──────────────────────────────
+
+describe('IN-04 — permissões da CreateOrder', () => {
+  it('a policy da CreateOrder inclui dynamodb:GetItem e dynamodb:PutItem na tabela de pedidos', () => {
+    const policies = template.findResources('AWS::IAM::Policy');
+    const createOrderPolicy: any = Object.entries(policies).find(([id]) => id.startsWith('CreateOrderFnServiceRoleDefaultPolicy'));
+    expect(createOrderPolicy).toBeDefined();
+    const statements: any[] = createOrderPolicy[1].Properties.PolicyDocument.Statement;
+    const ordersStmt = statements.find((s) =>
+      JSON.stringify(s.Resource).includes('OrdersTable') && Array.isArray(s.Action) && s.Action.includes('dynamodb:PutItem'));
+    expect(ordersStmt).toBeDefined();
+    expect(ordersStmt.Action).toEqual(expect.arrayContaining(['dynamodb:GetItem', 'dynamodb:PutItem']));
   });
 });
 

@@ -3,6 +3,9 @@ import { DynamoDBDocumentClient, QueryCommand, GetCommand } from "@aws-sdk/lib-d
 
 const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 
+// Teto de segurança: evita laço longo se o DynamoDB seguir devolvendo LastEvaluatedKey.
+const MAX_PAGINAS = 20;
+
 export const handler = async (event) => {
     try {
         // RF-02: extrai userEmail exclusivamente do token JWT — nunca do cliente.
@@ -48,14 +51,23 @@ export const handler = async (event) => {
             };
         }
 
-        // GET /orders — lista todos os pedidos do usuário via GSI
-        const { Items = [] } = await docClient.send(new QueryCommand({
-            TableName: process.env.ORDERS_TABLE,
-            IndexName: process.env.ORDERS_GSI_NAME,
-            KeyConditionExpression: "userEmail = :email",
-            ExpressionAttributeValues: { ":email": userEmail },
-            ScanIndexForward: false, // mais recentes primeiro
-        }));
+        // GET /orders — lista todos os pedidos do usuário via GSI.
+        // Uma Query devolve no máximo 1 MB: segue LastEvaluatedKey até acabar, com teto de páginas.
+        const Items = [];
+        let exclusiveStartKey;
+        for (let pagina = 0; pagina < MAX_PAGINAS; pagina++) {
+            const resposta = await docClient.send(new QueryCommand({
+                TableName: process.env.ORDERS_TABLE,
+                IndexName: process.env.ORDERS_GSI_NAME,
+                KeyConditionExpression: "userEmail = :email",
+                ExpressionAttributeValues: { ":email": userEmail },
+                ScanIndexForward: false, // mais recentes primeiro
+                ...(exclusiveStartKey && { ExclusiveStartKey: exclusiveStartKey }),
+            }));
+            Items.push(...(resposta?.Items ?? []));
+            exclusiveStartKey = resposta?.LastEvaluatedKey;
+            if (!exclusiveStartKey) break;
+        }
 
         return {
             statusCode: 200,

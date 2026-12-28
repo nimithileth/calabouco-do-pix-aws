@@ -127,14 +127,13 @@
                 return;
             }
 
-            const carrinhoSalvo = localStorage.getItem('carrinhoCompras');
+            // lerCarrinhoSalvo (auth.js): JSON corrompido / não-array = carrinho vazio (e é removido).
+            const carrinho = lerCarrinhoSalvo();
 
-            if (!carrinhoSalvo || carrinhoSalvo === '[]') {
+            if (carrinho.length === 0) {
                 window.location.href = 'index.html';
                 return;
             }
-
-            const carrinho = JSON.parse(carrinhoSalvo);
             const lista = document.getElementById('lista-resumo');
             const totalElement = document.getElementById('total-resumo');
 
@@ -145,9 +144,10 @@
                 const existente = acc.find(i => i._chave === chave);
                 // Linhas do carrinho podem trazer `quantidade` (incremento em app.js) ou ser
                 // cópias repetidas sem o campo (regravado por carrinho.html): soma os dois casos.
-                const qtdItem = Math.max(1, Math.floor(Number(item.quantidade) || 1));
+                // normalizarQuantidade (auth.js): inteiro 1..99, igual ao que o servidor cobra.
+                const qtdItem = normalizarQuantidade(item.quantidade);
                 if (existente) {
-                    existente.quantidade += qtdItem;
+                    existente.quantidade = normalizarQuantidade(existente.quantidade + qtdItem);
                 } else {
                     acc.push({ ...item, quantidade: qtdItem, _chave: chave });
                 }
@@ -245,12 +245,64 @@
             return item;
         }
 
+        // ── Idempotência do POST /orders ─────────────────────────────────────────────
+        // Uma chave (UUID v4) por tentativa de pedido, guardada no sessionStorage junto com a
+        // "assinatura" do carrinho (itens montados + método). Reenvios do MESMO carrinho (após
+        // 503, timeout, erro de rede, 5xx, resposta não-JSON, reload) reusam a chave e o servidor
+        // devolve o mesmo pedido em vez de criar outro. Chave nova só após sucesso, 409 ou
+        // quando o carrinho/método mudou.
+        const CHAVE_IDEMPOTENCIA = 'checkoutIdempotencyKey';
+        const TIMEOUT_PEDIDO_MS = 25000;
+        const LIMITE_UNIDADES_PEDIDO = 200;
+
+        function gerarUuidV4() {
+            if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+                return crypto.randomUUID();
+            }
+            const bytes = new Uint8Array(16);
+            crypto.getRandomValues(bytes);
+            bytes[6] = (bytes[6] & 0x0f) | 0x40; // versão 4
+            bytes[8] = (bytes[8] & 0x3f) | 0x80; // variante RFC 4122
+            const h = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+            return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+        }
+
+        function obterChaveIdempotencia(assinatura) {
+            try {
+                const salvo = JSON.parse(sessionStorage.getItem(CHAVE_IDEMPOTENCIA));
+                if (salvo && salvo.assinatura === assinatura && typeof salvo.chave === 'string' && salvo.chave) {
+                    return salvo.chave;
+                }
+            } catch (e) {
+                // Valor corrompido no sessionStorage: ignora e gera uma chave nova logo abaixo.
+            }
+            const chave = gerarUuidV4();
+            sessionStorage.setItem(CHAVE_IDEMPOTENCIA, JSON.stringify({ chave, assinatura }));
+            return chave;
+        }
+
+        function descartarChaveIdempotencia() {
+            sessionStorage.removeItem(CHAVE_IDEMPOTENCIA);
+        }
+
         async function finalizarCompra(event) {
             event.preventDefault();
 
             const user = obterUsuarioLogado();
             if (!user) {
                 window.location.href = 'login.html?redirect=checkout.html';
+                return;
+            }
+
+            const metodoPix = document.getElementById('metodo-pix').checked;
+            const metodoPagamento = metodoPix ? 'pix' : 'cartao';
+
+            // RF-03: envia apenas itens com id+quantidade (+ dlcId/produtoId ou planoId) e
+            // metodoPagamento. Preço, desconto e total são calculados no servidor.
+            const itens = itensAgrupadosGlobais.map(montarItemPedido);
+            const totalUnidades = itens.reduce((acc, i) => acc + i.quantidade, 0);
+            if (totalUnidades > LIMITE_UNIDADES_PEDIDO) {
+                alert(`Seu pedido tem ${totalUnidades} unidades e o limite é de ${LIMITE_UNIDADES_PEDIDO} por pedido. Remova alguns itens do carrinho e tente de novo.`);
                 return;
             }
 
@@ -269,45 +321,94 @@
             btnConfirmar.disabled = true;
             btnConfirmar.textContent = 'Processando na AWS...';
 
-            const metodoPix = document.getElementById('metodo-pix').checked;
-            const desconto = metodoPix ? Number((totalBruto * 0.05).toFixed(2)) : 0;
-            const totalFinal = Number((totalBruto - desconto).toFixed(2));
+            let reabilitarBotao = true;
+            const controlador = new AbortController();
+            const temporizador = setTimeout(() => controlador.abort(), TIMEOUT_PEDIDO_MS);
 
             try {
                 const cfg = await carregarConfig();
+                const idempotencyKey = obterChaveIdempotencia(JSON.stringify({ itens, metodoPagamento }));
                 const res = await fetch(`${cfg.apiUrl}/orders`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                         'Authorization': `Bearer ${user.token}`,
                     },
-                    // RF-03: envia apenas itens com id+quantidade (+ dlcId/produtoId ou planoId)
-                    // e metodoPagamento. Preço, desconto e total são calculados no servidor.
-                    body: JSON.stringify({
-                        itens: itensAgrupadosGlobais.map(montarItemPedido),
-                        metodoPagamento: metodoPix ? 'pix' : 'cartao',
-                    }),
+                    signal: controlador.signal,
+                    body: JSON.stringify({ itens, metodoPagamento, idempotencyKey }),
                 });
 
-                sessionStorage.removeItem(CHAVE_CHECKOUT);
-                const data = await res.json();
-                if (!res.ok) throw new Error(data.message || 'Erro ao enviar pedido.');
+                // A flag de envio só é limpa (no finally) DEPOIS de terminar de ler a resposta.
+                let data = null;
+                try {
+                    data = await res.json();
+                } catch (e) {
+                    if (e && e.name === 'AbortError') throw e; // timeout durante a leitura do corpo
+                    // Corpo não-JSON: o desfecho é tratado abaixo como "resultado desconhecido".
+                    console.error('Resposta do pedido não é JSON. Status:', res.status);
+                }
 
-                const modalId = metodoPix ? 'modal-sucesso-pix' : 'modal-sucesso-cartao';
-                const modal = document.getElementById(modalId);
-                modal.insertAdjacentHTML('beforeend', `<p style="color: var(--neon-accent); font-family: monospace;">Protocolo: ${data.orderId}</p>`);
-                modal.classList.add('ativo');
+                if (res.status === 401) {
+                    // Sessão inválida: volta ao login sem mexer no carrinho nem na chave.
+                    reabilitarBotao = false;
+                    window.location.href = 'login.html?redirect=checkout.html';
+                    return;
+                }
 
-                localStorage.removeItem('carrinhoCompras');
+                if (res.ok && data && typeof data === 'object' && data.orderId) {
+                    // 202 (inclusive reenvio com a mesma chave: duplicado:true) = pedido registrado.
+                    reabilitarBotao = false;
+                    descartarChaveIdempotencia();
+                    const modalId = metodoPix ? 'modal-sucesso-pix' : 'modal-sucesso-cartao';
+                    const modal = document.getElementById(modalId);
+                    const protocolo = document.createElement('p');
+                    protocolo.style.color = 'var(--neon-accent)';
+                    protocolo.style.fontFamily = 'monospace';
+                    protocolo.textContent = `Protocolo: ${data.orderId}`;
+                    modal.appendChild(protocolo);
+                    modal.classList.add('ativo');
 
-                setTimeout(() => {
-                    window.location.href = 'index.html';
-                }, 3500);
+                    localStorage.removeItem('carrinhoCompras');
+
+                    setTimeout(() => {
+                        window.location.href = 'index.html';
+                    }, 3500);
+                    return;
+                }
+
+                if (res.ok) {
+                    // 2xx sem JSON/orderId: não dá para saber se o pedido foi registrado. Não limpa o
+                    // carrinho e mantém a chave: um novo envio do mesmo carrinho não duplica.
+                    console.error('Resposta 2xx sem orderId. Status:', res.status);
+                    alert('Não conseguimos confirmar a resposta do servidor. Seu pedido pode ter sido registrado. Se você enviar o mesmo carrinho de novo, ele não será duplicado.');
+                } else if (res.status === 409) {
+                    // Chave já usada por outro usuário: a próxima tentativa gera uma chave nova.
+                    descartarChaveIdempotencia();
+                    alert('Não foi possível registrar o pedido agora. Tente confirmar novamente.');
+                } else if (res.status === 400) {
+                    const msg = data && typeof data.message === 'string' && data.message.length <= 200 ? data.message : null;
+                    alert(msg || 'Não foi possível processar o pedido. Revise o carrinho e tente novamente.');
+                } else if (res.status === 503) {
+                    alert('Seu pedido foi registrado, mas o processamento está temporariamente indisponível. Tente confirmar de novo em instantes; reenviar o mesmo carrinho não duplica o pedido.');
+                } else {
+                    console.error('Pedido não concluído. Status:', res.status);
+                    alert('Não foi possível concluir o pedido agora. Tente novamente em instantes; reenviar o mesmo carrinho não duplica o pedido.');
+                }
             } catch (err) {
+                // Timeout ou falha de rede: o servidor pode ter recebido o pedido; a chave é mantida.
+                console.error('Falha ao enviar pedido:', err && err.name);
+                if (err && err.name === 'AbortError') {
+                    alert('A confirmação demorou mais do que o esperado. Seu pedido pode ter sido registrado; reenviar o mesmo carrinho não vai duplicá-lo.');
+                } else {
+                    alert('Não foi possível falar com o servidor. Verifique sua conexão e tente novamente; reenviar o mesmo carrinho não duplica o pedido.');
+                }
+            } finally {
+                clearTimeout(temporizador);
                 sessionStorage.removeItem(CHAVE_CHECKOUT);
-                alert('Falha ao finalizar pedido: ' + err.message);
-                btnConfirmar.disabled = false;
-                btnConfirmar.textContent = metodoPix ? 'Confirmar Pagamento via PIX' : 'Confirmar Pagamento';
+                if (reabilitarBotao) {
+                    btnConfirmar.disabled = false;
+                    btnConfirmar.textContent = metodoPix ? 'Confirmar Pagamento via PIX' : 'Confirmar Pagamento';
+                }
             }
         }
     </script>
