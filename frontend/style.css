@@ -105,7 +105,8 @@ h4 {
 ========================================= */
 header {
     background: linear-gradient(180deg, #181b24 0%, #0f1117 100%);
-    padding: 16px 5%;
+    padding: 10px 5%;
+    min-height: 100px;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -2250,7 +2251,7 @@ header h1::after {
 }
 
 .logo-header {
-    height: 80px;
+    height: 120px;
     width: auto;
     display: block;
     filter:
@@ -2267,8 +2268,8 @@ header h1::after {
         drop-shadow(0 2px 6px rgba(0, 0, 0, 0.90));
 }
 
-@media (max-width: 600px) {
-    .logo-header { height: 54px; }
+    @media (max-width: 600px) {
+    .logo-header { height: 72px; }
 }
 
 /* =========================================

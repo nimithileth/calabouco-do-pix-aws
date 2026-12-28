@@ -1,5 +1,5 @@
 /**
- * Testes unitários — chatRag.mjs (Desafio 2)
+ * Testes unitários — chatRag.mjs (Desafio 2 — fix anti-alucinação)
  *
  * Cobre:
  *  - Validação de payload (message obrigatória, limite de chars, JSON inválido)
@@ -7,7 +7,10 @@
  *  - Resposta normal com sources dos produtos recuperados
  *  - Fallback quando Bedrock falha
  *  - Não expõe vetores embedding nas sources
- *  - Sanitização de caracteres de controle na mensagem
+ *  - Detecção de "mais barato": produtos mais baratos vão ao topo do contexto
+ *  - Detecção de "mais caro": produto mais caro vai ao topo
+ *  - System prompt proíbe inventar nomes, misturar id/nome, alterar preços
+ *  - Validação pós-resposta: id inexistente → fallback seguro
  */
 
 import { jest, describe, it, expect, beforeEach } from "@jest/globals";
@@ -19,16 +22,17 @@ jest.unstable_mockModule("@aws-sdk/client-bedrock-runtime", () => ({
     InvokeModelCommand: jest.fn((p) => ({ _params: p })),
 }));
 
+// Catálogo com 3 produtos de preços distintos para testar ordenação
 const MOCK_EMBEDDINGS = [
-    { id: 3, nome: "Baldur's Gate 3", descricao: "RPG D&D", preco: 199.99, imagem: "img.jpg", tags: ["rpg"], embedding: [1, 0, 0] },
-    { id: 18, nome: "Elden Ring", descricao: "Souls mundo aberto", preco: 274.50, imagem: "img.jpg", tags: ["souls"], embedding: [0, 1, 0] },
+    { id: 14, nome: "Tyranny",        descricao: "CRPG vilão",  preco: 59.90,  imagem: "img.jpg", tags: ["crpg"],  embedding: [1, 0, 0] },
+    { id: 3,  nome: "Baldur's Gate 3",descricao: "RPG D&D",     preco: 199.99, imagem: "img.jpg", tags: ["rpg"],   embedding: [0, 1, 0] },
+    { id: 18, nome: "Elden Ring",     descricao: "Souls aberto", preco: 274.50, imagem: "img.jpg", tags: ["souls"], embedding: [0, 0, 1] },
 ];
 
 jest.unstable_mockModule("node:fs", () => ({
     readFileSync: jest.fn(() => JSON.stringify(MOCK_EMBEDDINGS)),
 }));
 
-// Mock do semanticSearch para reusar cosineSimilarity
 jest.unstable_mockModule("../semanticSearch.mjs", () => ({
     cosineSimilarity: jest.fn((a, b) => {
         if (!a || !b) return 0;
@@ -51,6 +55,8 @@ function bedrockChat(text) {
 const makeEvent = (overrides = {}) => ({
     body: JSON.stringify({ message: "Qual RPG de turnos você recomenda?", ...overrides }),
 });
+
+// ─── Validação de payload ──────────────────────────────────────────────────────
 
 describe("chatRag handler — validação de payload", () => {
     beforeEach(() => jest.clearAllMocks());
@@ -76,13 +82,14 @@ describe("chatRag handler — validação de payload", () => {
     });
 });
 
+// ─── Fluxo normal ─────────────────────────────────────────────────────────────
+
 describe("chatRag handler — fluxo normal", () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        // Primeira chamada = embedding da query, segunda = embedding (não deve ser feita), terceira = chat
         mockBedrockSend
-            .mockResolvedValueOnce(bedrockEmbed([0.99, 0.01, 0.0])) // embed query
-            .mockResolvedValueOnce(bedrockChat("Recomendo Baldur's Gate 3!")); // chat
+            .mockResolvedValueOnce(bedrockEmbed([0.99, 0.01, 0.0]))
+            .mockResolvedValueOnce(bedrockChat("Recomendo Baldur's Gate 3!"));
     });
 
     it("retorna 200 com response e sources", async () => {
@@ -99,12 +106,147 @@ describe("chatRag handler — fluxo normal", () => {
         sources.forEach((s) => expect(s.embedding).toBeUndefined());
     });
 
-    it("sources incluem url do produto", async () => {
+    it("sources incluem url absoluta do CloudFront", async () => {
         const result = await handler(makeEvent());
         const { sources } = JSON.parse(result.body);
-        sources.forEach((s) => expect(s.url).toMatch(/produto\.html\?id=/));
+        sources.forEach((s) => expect(s.url).toMatch(/cloudfront\.net\/produto\.html\?id=/));
     });
 });
+
+// ─── Detecção de preço — anti-alucinação ─────────────────────────────────────
+
+describe("chatRag handler — detecção de intenção de preço", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockBedrockSend
+            .mockResolvedValueOnce(bedrockEmbed([0.5, 0.5, 0.0]))
+            .mockResolvedValueOnce(bedrockChat("O jogo mais barato é Tyranny por R$ 59,90."));
+    });
+
+    it('"qual o jogo mais barato" → sources[0] é o produto com menor preço', async () => {
+        const result = await handler(makeEvent({ message: "Qual o jogo mais barato?" }));
+        expect(result.statusCode).toBe(200);
+        const { sources } = JSON.parse(result.body);
+        // Com 3 produtos mock, o mais barato é Tyranny (59.90)
+        expect(sources[0].id).toBe(14);
+        expect(sources[0].nome).toBe("Tyranny");
+        expect(sources[0].preco).toBeCloseTo(59.90);
+    });
+
+    it('"mais barato" coloca o produto correto no topo do contexto (system prompt)', async () => {
+        await handler(makeEvent({ message: "Me indica o jogo mais barato" }));
+        // Verifica o payload enviado ao Bedrock — o system prompt deve mencionar Tyranny
+        const chatCall = mockBedrockSend.mock.calls.find((c) => {
+            const p = c[0]._params;
+            return p && p.body && JSON.parse(p.body).system;
+        });
+        expect(chatCall).toBeDefined();
+        const payload = JSON.parse(chatCall[0]._params.body);
+        const systemText = payload.system[0].text;
+        expect(systemText).toMatch(/Tyranny/);
+        expect(systemText).toMatch(/59/); // preço real
+    });
+
+    it('"mais caro" → sources[0] é o produto com maior preço', async () => {
+        jest.clearAllMocks();
+        mockBedrockSend
+            .mockResolvedValueOnce(bedrockEmbed([0.0, 0.0, 0.99]))
+            .mockResolvedValueOnce(bedrockChat("O mais caro é Elden Ring por R$ 274,50."));
+        const result = await handler(makeEvent({ message: "Qual o jogo mais caro?" }));
+        const { sources } = JSON.parse(result.body);
+        expect(sources[0].id).toBe(18);
+        expect(sources[0].nome).toBe("Elden Ring");
+    });
+});
+
+// ─── System prompt — travas anti-alucinação ───────────────────────────────────
+
+describe("chatRag handler — system prompt contém travas anti-alucinação", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockBedrockSend
+            .mockResolvedValueOnce(bedrockEmbed([1, 0, 0]))
+            .mockResolvedValueOnce(bedrockChat("Resposta legítima."));
+    });
+
+    it("system prompt inclui CATÁLOGO COMPLETO com todos os produtos reais", async () => {
+        await handler(makeEvent());
+        const chatCall = mockBedrockSend.mock.calls.find((c) => {
+            const p = c[0]._params;
+            return p && p.body && JSON.parse(p.body).system;
+        });
+        const payload = JSON.parse(chatCall[0]._params.body);
+        const systemText = payload.system[0].text;
+        // Deve listar todos os 3 produtos do mock
+        expect(systemText).toContain("Tyranny");
+        expect(systemText).toContain("Baldur's Gate 3");
+        expect(systemText).toContain("Elden Ring");
+        expect(systemText).toContain("CATÁLOGO COMPLETO");
+    });
+
+    it("system prompt proíbe misturar id/nome", async () => {
+        await handler(makeEvent());
+        const chatCall = mockBedrockSend.mock.calls.find((c) => {
+            const p = c[0]._params;
+            return p && p.body && JSON.parse(p.body).system;
+        });
+        const payload = JSON.parse(chatCall[0]._params.body);
+        const systemText = payload.system[0].text;
+        expect(systemText).toMatch(/NUNCA misture o nome|par \(id, nome\)/);
+    });
+
+    it("system prompt menciona a política de PIX sem inventar descontos extras", async () => {
+        await handler(makeEvent());
+        const chatCall = mockBedrockSend.mock.calls.find((c) => {
+            const p = c[0]._params;
+            return p && p.body && JSON.parse(p.body).system;
+        });
+        const payload = JSON.parse(chatCall[0]._params.body);
+        const systemText = payload.system[0].text;
+        // Deve mencionar PIX e 5% — e não mais do que isso
+        expect(systemText).toMatch(/PIX.*5%|5%.*PIX/);
+    });
+});
+
+// ─── Validação pós-resposta ───────────────────────────────────────────────────
+
+describe("chatRag handler — validação pós-resposta (anti-alucinação de id)", () => {
+    beforeEach(() => {
+        // mockReset limpa tanto as chamadas gravadas COMO os valores pendentes (mockOnce)
+        mockBedrockSend.mockReset();
+    });
+
+    it("resposta com id inexistente → substitui por mensagem de fallback seguro", async () => {
+        mockBedrockSend
+            .mockRejectedValueOnce(new Error("embed fail"))  // embed → lexical fallback
+            // Chat: modelo inventa id=999 que não existe (ids válidos no mock: 3, 14, 18)
+            .mockResolvedValueOnce(bedrockChat(
+                "Recomendo o D&D Starter Set em https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=999 por R$ 149,90."
+            ));
+        const result = await handler(makeEvent({ message: "Recomenda algum jogo?" }));
+        expect(result.statusCode).toBe(200);
+        const { response } = JSON.parse(result.body);
+        // id=999 não existe no catálogo (ids: 3, 14, 18) → deve ser substituído
+        expect(response).not.toContain("D&D Starter Set");
+        expect(response).toMatch(/reformule|não consegui/i);
+    });
+
+    it("resposta com id válido (id=14 = Tyranny) → passa normalmente", async () => {
+        mockBedrockSend
+            .mockRejectedValueOnce(new Error("embed fail"))  // embed → lexical fallback
+            // Chat: id=14 existe no mock → validateResponse deve deixar passar
+            .mockResolvedValueOnce(bedrockChat(
+                "Recomendo Tyranny, disponível em https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=14 por R$ 59,90."
+            ));
+        const result = await handler(makeEvent({ message: "Algo barato?" }));
+        expect(result.statusCode).toBe(200);
+        const { response } = JSON.parse(result.body);
+        expect(response).toContain("Tyranny");
+        expect(response).not.toMatch(/reformule|não consegui/i);
+    });
+});
+
+// ─── Truncamento de histórico ─────────────────────────────────────────────────
 
 describe("chatRag handler — truncamento de histórico", () => {
     beforeEach(() => {
@@ -121,11 +263,11 @@ describe("chatRag handler — truncamento de histórico", () => {
         }));
         const result = await handler(makeEvent({ history }));
         expect(result.statusCode).toBe(200);
-        // Verifica que o InvokeModelCommand foi chamado (chat model)
-        // sem lançar erro de tamanho
         expect(mockBedrockSend).toHaveBeenCalled();
     });
 });
+
+// ─── Fallback Bedrock ─────────────────────────────────────────────────────────
 
 describe("chatRag handler — fallback Bedrock", () => {
     beforeEach(() => {
@@ -133,7 +275,7 @@ describe("chatRag handler — fallback Bedrock", () => {
         mockBedrockSend.mockRejectedValue(new Error("Bedrock unavailable"));
     });
 
-    it("retorna 200 mesmo com Bedrock offline (fallback lexical + mensagem de erro amigável)", async () => {
+    it("retorna 200 mesmo com Bedrock offline", async () => {
         const result = await handler(makeEvent({ message: "rpg de turnos" }));
         expect(result.statusCode).toBe(200);
         const body = JSON.parse(result.body);
