@@ -394,6 +394,46 @@
             amarela: true
         },
         {
+            // Edição à venda no catálogo = Special Edition (arte do app Steam 489830).
+            // 74 = Metascore da Special Edition no PC; o jogo original de 2011 tem 94 no PC.
+            match: ["skyrim", "elder scrolls v"],
+            ano: "2011",
+            dataCompleta: "11/nov./2011",
+            nota: 74,
+            fonte: "Metacritic (PC, Special Edition) / 94 no original de 2011",
+            selo: "Avaliações Mistas ou Médias",
+            faixaEtaria: "+17 (ESRB M / Mature)",
+            idadeMinima: 17,
+            totalPremios: 24,
+            premios: [
+                "Jogo do Ano (Spike Video Game Awards 2011)",
+                "Melhor RPG e Estúdio do Ano para a Bethesda Game Studios (Spike Video Game Awards 2011)",
+                "Mais de duas dúzias de prêmios de Jogo do Ano da imprensa mundial (segundo a Bethesda, 2012)"
+            ],
+            dev: "Bethesda Game Studios",
+            pub: "Bethesda Softworks",
+            tags: ["RPG de Ação", "Mundo Aberto", "Fantasia", "Sandbox"],
+            amarela: true
+        },
+        {
+            match: ["oblivion remastered", "elder scrolls iv: oblivion remastered"],
+            ano: "2025",
+            dataCompleta: "22/abr./2025",
+            nota: 80,
+            fonte: "Metacritic (PC)",
+            selo: "Geralmente Favorável",
+            faixaEtaria: "+17 (ESRB M / Mature)",
+            idadeMinima: 17,
+            totalPremios: 1,
+            premios: [
+                "Melhor Remake/Remaster (Golden Joystick Awards 2025)"
+            ],
+            dev: "Virtuos / Bethesda Game Studios",
+            pub: "Bethesda Softworks",
+            tags: ["RPG de Ação", "Mundo Aberto", "Remaster", "Unreal Engine 5"],
+            amarela: true
+        },
+        {
             match: ["world of warcraft", "wow"],
             ano: "2004",
             dataCompleta: "23/nov./2004",

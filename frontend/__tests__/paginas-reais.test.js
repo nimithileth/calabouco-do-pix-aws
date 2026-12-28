@@ -301,12 +301,13 @@ describe('páginas reais (auth.js + app.js + dungeon-extras.js) — carrinho × 
 
 // ─── 9) dungeon-extras.js: fallback de metadados sem nota inventada ───────────
 
-describe('dungeon-extras.js — jogo sem metadados cadastrados', () => {
+describe('dungeon-extras.js — metadados de crítica e fallback para jogo sem cadastro', () => {
   const card = (nome) => `
     <div class="produto"><a href="produto.html?id=1"></a><h3>${nome}</h3>
       <p class="preco">R$ 10,00</p><button class="btn-add">Adicionar</button></div>`;
 
-  async function renderizarVitrine(...nomes) {
+  // Página de vitrine com um card por nome; devolve o DOM para inspecionar texto e classes
+  async function paginaVitrine(...nomes) {
     const dom = criarPagina({
       html: `<header><div class="header-actions"></div></header>
              <main class="container"><div class="busca-container"></div>
@@ -314,15 +315,99 @@ describe('dungeon-extras.js — jogo sem metadados cadastrados', () => {
       scripts: ['dungeon-extras.js'],
     });
     await dispararDOMContentLoaded(dom);
-    return [...dom.window.document.querySelectorAll('.produto')].map((c) => normalizar(c.textContent));
+    return dom;
+  }
+  const textosDosCards = (dom) =>
+    [...dom.window.document.querySelectorAll('.produto')].map((c) => normalizar(c.textContent));
+  async function renderizarVitrine(...nomes) {
+    return textosDosCards(await paginaVitrine(...nomes));
   }
 
-  it('Skyrim (sem cadastro) mostra "Sem nota", sem nota 85 nem "null"', async () => {
-    const [skyrim] = await renderizarVitrine('The Elder Scrolls V: Skyrim');
+  // Página de produto (PDP): devolve o texto do bloco de metadados e a lista de prêmios
+  async function paginaPDP(titulo) {
+    const dom = criarPagina({
+      html: `<header><div class="header-actions"></div></header>
+             <main class="container"><div id="detalhe-produto"><div class="pdp-info">
+             <h2>${titulo}</h2><div class="preco">R$ 10,00</div></div></div></main>`,
+      scripts: ['dungeon-extras.js'],
+    });
+    await dispararDOMContentLoaded(dom);
+    const doc = dom.window.document;
+    return {
+      dom,
+      meta: normalizar(doc.querySelector('.steam-meta-box').textContent),
+      premios: [...doc.querySelectorAll('.premios-pdp-lista li')].map((li) => normalizar(li.textContent)),
+    };
+  }
 
-    expect(skyrim).toContain('Sem nota');
-    expect(skyrim).not.toMatch(/Nota\s*85/);
-    expect(skyrim).not.toContain('null');
+  // Título que NÃO existe em METADADOS_JOGOS: é ele que exercita o fallback
+  const SEM_CADASTRO = 'Jogo Sem Cadastro';
+
+  it('jogo sem cadastro mostra "Sem nota", sem nota 85 nem "null"', async () => {
+    const [semCadastro] = await renderizarVitrine(SEM_CADASTRO);
+
+    expect(semCadastro).toContain('Sem nota');
+    expect(semCadastro).not.toMatch(/Nota\s*85/);
+    expect(semCadastro).not.toContain('null');
+  });
+
+  it('Skyrim tem entrada própria: nota 74 (Special Edition no PC), 2011, Bethesda; não cai no fallback', async () => {
+    const dom = await paginaVitrine('The Elder Scrolls V: Skyrim');
+    const [skyrim] = textosDosCards(dom);
+
+    expect(skyrim).toContain('Nota 74/100');
+    expect(skyrim).toContain('2011');
+    expect(skyrim).toContain('Bethesda Game Studios');
+    expect(skyrim).toContain('+17 (ESRB M / Mature)');
+    expect(skyrim).not.toContain('Sem nota');
+    expect(skyrim).not.toContain('Estúdio Independente');
+    expect(dom.window.document.querySelector('.metacritic-pill').classList.contains('amarela')).toBe(true);
+  });
+
+  it('Oblivion Remastered tem entrada própria: nota 80, lançamento em 2025, Virtuos + Bethesda', async () => {
+    const dom = await paginaVitrine('The Elder Scrolls IV: Oblivion Remastered');
+    const [oblivion] = textosDosCards(dom);
+
+    expect(oblivion).toContain('Nota 80/100');
+    expect(oblivion).toContain('2025');
+    expect(oblivion).toContain('Virtuos / Bethesda Game Studios');
+    expect(oblivion).toContain('+17 (ESRB M / Mature)');
+    expect(oblivion).not.toContain('Sem nota');
+    expect(oblivion).not.toContain('Estúdio Independente');
+  });
+
+  it('PDP do Skyrim: nota da Special Edition com o 94 do original na fonte, data e prêmios reais', async () => {
+    const { meta, premios } = await paginaPDP('The Elder Scrolls V: Skyrim');
+
+    expect(meta).toContain('74/100');
+    expect(meta).toContain('Special Edition');
+    expect(meta).toContain('94 no original de 2011');
+    expect(meta).toContain('Avaliações Mistas ou Médias');
+    expect(meta).toContain('11/nov./2011');
+    expect(meta).toContain('Bethesda Softworks');
+    expect(premios.join(' | ')).toContain('Jogo do Ano (Spike Video Game Awards 2011)');
+    expect(meta).not.toContain('Catálogo Calabouço do Pix');
+  });
+
+  it('PDP do Oblivion Remastered: nota 80, data 22/abr./2025 e o prêmio de Melhor Remake/Remaster', async () => {
+    const { meta, premios } = await paginaPDP('The Elder Scrolls IV: Oblivion Remastered');
+
+    expect(meta).toContain('80/100');
+    expect(meta).toContain('Metacritic (PC)');
+    expect(meta).toContain('Geralmente Favorável');
+    expect(meta).toContain('22/abr./2025');
+    expect(meta).toContain('Virtuos / Bethesda Game Studios');
+    expect(meta).toContain('Bethesda Softworks');
+    expect(premios).toEqual(['Melhor Remake/Remaster (Golden Joystick Awards 2025)']);
+  });
+
+  it('NENHUM dos produtos do catálogo real (scripts/products.json) cai no fallback "Sem nota"', async () => {
+    const nomes = JSON.parse(readFileSync(join(__dirname, '../../scripts/products.json'), 'utf-8')).map((p) => p.nome);
+    const textos = await renderizarVitrine(...nomes);
+
+    expect(textos).toHaveLength(nomes.length);
+    const semMetadados = nomes.filter((_, i) => textos[i].includes('Sem nota'));
+    expect(semMetadados).toEqual([]); // se um jogo novo entrar no catálogo sem entrada, este teste acusa
   });
 
   it('jogo cadastrado continua com a nota real (Dragon Age: Inquisition = 85 no Metacritic PC)', async () => {
@@ -333,15 +418,8 @@ describe('dungeon-extras.js — jogo sem metadados cadastrados', () => {
   });
 
   it('página do produto (PDP) sem cadastro: mostra a fonte do catálogo e não exibe "x/100"', async () => {
-    const dom = criarPagina({
-      html: `<header><div class="header-actions"></div></header>
-             <main class="container"><div id="detalhe-produto"><div class="pdp-info">
-             <h2>The Elder Scrolls IV: Oblivion Remastered</h2><div class="preco">R$ 10,00</div></div></div></main>`,
-      scripts: ['dungeon-extras.js'],
-    });
-    await dispararDOMContentLoaded(dom);
+    const { dom, meta } = await paginaPDP(SEM_CADASTRO);
 
-    const meta = normalizar(dom.window.document.querySelector('.steam-meta-box').textContent);
     expect(meta).toContain('Catálogo Calabouço do Pix');
     expect(meta).toContain('Sem nota');
     expect(meta).not.toContain('/100');

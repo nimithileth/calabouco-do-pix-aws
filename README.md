@@ -132,7 +132,7 @@ O `/search` devolve só um subconjunto de campos (sem `tipo`/`planos`), e o WoW 
 
 ### Metadados de crítica
 
-O fallback de `dungeon-extras.js` para jogo sem cadastro mostra "Sem nota" e a fonte "Catálogo Calabouço do Pix", sem nota ou fonte inventadas. `dados-critica.js` (código morto, nenhuma página o carregava) foi removido. Obs.: Oblivion Remastered e Skyrim ainda não têm entrada própria em `METADADOS_JOGOS` e usam esse fallback.
+O fallback de `dungeon-extras.js` para jogo sem cadastro mostra "Sem nota" e a fonte "Catálogo Calabouço do Pix", sem nota ou fonte inventadas. `dados-critica.js` (código morto, nenhuma página o carregava) foi removido. Skyrim e Oblivion Remastered têm entrada própria em `METADADOS_JOGOS`. Skyrim usa a nota 74 do Metacritic (PC, Special Edition, a edição vendida no catálogo) e cita os 94 da edição original de 2011 no campo de fonte. Oblivion Remastered usa a nota 80 (Metacritic, PC, lançamento em 22/abr./2025).
 
 ---
 
@@ -325,7 +325,7 @@ node seed.mjs
 
 ## 🧪 Testes automatizados
 
-349 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
+354 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
 
 ### Pré-requisito (primeira vez)
 
@@ -354,7 +354,7 @@ node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --for
 
 Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (server-side pricing, sanitização de quantidade, limite de 50 itens, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo, body inválido → 400, log sem objeto do SDK), processOrder (SQS + idempotência + batch multi-record + uma chave por unidade), getOrders (JWT + 403 + log sanitizado), getProducts, semanticSearch (cosseno + fallback), chatRag (RAG + anti-alucinação + mismatch id/nome + empate e limite de preço + validação do histórico), catalogData (embeddings × `products.json`, `planos` do WoW), `Content-Type` com `charset=utf-8` nos handlers.
 
-### Frontend (`frontend/__tests__/`) — 127 testes
+### Frontend (`frontend/__tests__/`) — 132 testes
 
 ```bash
 cd frontend/__tests__
