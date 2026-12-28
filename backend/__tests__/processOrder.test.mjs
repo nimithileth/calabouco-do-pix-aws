@@ -127,4 +127,35 @@ describe('processOrder handler (SQS + idempotência)', () => {
     const c2 = UpdateCommand.mock.calls[0][0].ExpressionAttributeValues[':chaves'][0].chaveAtivacao;
     expect(c1).not.toBe(c2);
   });
+
+  it('processa batch com múltiplos records, confirmando cada pedido individualmente', async () => {
+    const event = {
+      Records: [
+        {
+          body: JSON.stringify({
+            version: '0',
+            source: 'calabouco.orders',
+            'detail-type': 'OrderCreated',
+            detail: { orderId: 'order-A', userEmail: 'a@test.com', itens: [{ nome: 'Jogo A' }] },
+          }),
+        },
+        {
+          body: JSON.stringify({
+            version: '0',
+            source: 'calabouco.orders',
+            'detail-type': 'OrderCreated',
+            detail: { orderId: 'order-B', userEmail: 'b@test.com', itens: [{ nome: 'Jogo B' }] },
+          }),
+        },
+      ],
+    };
+
+    await handler(event);
+
+    // Deve ter chamado UpdateCommand uma vez por record
+    expect(UpdateCommand).toHaveBeenCalledTimes(2);
+    const ids = UpdateCommand.mock.calls.map(c => c[0].Key.orderId);
+    expect(ids).toContain('order-A');
+    expect(ids).toContain('order-B');
+  });
 });

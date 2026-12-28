@@ -248,8 +248,8 @@
                 document.getElementById('perfil-feedback').textContent = 'Ficha selada com sucesso nos registros do calabouço.';
             });
 
-            // RF-02: estatísticas a partir da API real (não do localStorage)
-            const carrinho = JSON.parse(localStorage.getItem('carrinhoCompras') || localStorage.getItem('carrinho') || localStorage.getItem('cart') || '[]');
+            // Lê apenas a chave canônica do carrinho — sem fallback para chaves legadas
+            const carrinho = JSON.parse(localStorage.getItem('carrinhoCompras') || '[]');
             document.getElementById('stat-mochila').textContent = carrinho.length;
 
             const histBox = document.getElementById('historico-pedidos-box');

@@ -63,7 +63,9 @@ export const handler = async (event) => {
             body: JSON.stringify(Items),
         };
     } catch (error) {
-        console.error("Erro ao consultar pedidos:", error);
+        // Loga apenas a mensagem de erro — nunca o objeto completo do SDK para
+        // não vazar ARNs, nomes de tabela, stack traces ou metadados internos.
+        console.error("Erro ao consultar pedidos:", error?.message ?? "erro desconhecido");
         return {
             statusCode: 500,
             headers: { "Content-Type": "application/json" },

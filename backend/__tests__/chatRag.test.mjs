@@ -356,7 +356,7 @@ describe("chatRag handler — system prompt: escopo e links Markdown", () => {
             return p && p.body && JSON.parse(p.body).system;
         });
         const systemText = JSON.parse(chatCall[0]._params.body).system[0].text;
-        expect(systemText).toMatch(/formato Markdown.*\[Nome do Jogo\]|Markdown.*\[/i);
+        expect(systemText).toMatch(/formato Markdown clicável|Markdown.*\[Nome do Jogo\]/i);
     });
 
     it("system prompt proíbe mencionar IDs internos no texto visível", async () => {
@@ -407,5 +407,46 @@ describe("chatRag handler — sources com threshold de relevância real", () => 
         // Nota: com estes vetores mock o score é ~0.577 para [1,0,0], então o teste
         // confirma que sources vem do filtro SOURCES_THRESHOLD, não de qualquer hit
         expect(Array.isArray(sources)).toBe(true);
+    });
+});
+
+// ─── validateResponse: ID válido mas nome inconsistente ──────────────────────
+// Mock: id=14 → "Tyranny", id=3 → "Baldur's Gate 3", id=18 → "Elden Ring"
+
+describe("chatRag handler — validateResponse: nome inconsistente com ID do link", () => {
+    beforeEach(() => mockBedrockSend.mockReset());
+
+    it("link com ID válido mas nome do jogo errado ao redor → fallback seguro", async () => {
+        // O modelo menciona "Elden Ring" no texto mas usa o ID de Tyranny (14).
+        // A janela de 200 chars ao redor do link contém "Elden Ring" mas não
+        // nenhum token de "Tyranny" (tokens: ["tyranny"]) → validateResponse retorna null.
+        mockBedrockSend
+            .mockRejectedValueOnce(new Error("embed fail")) // lexical fallback
+            .mockResolvedValueOnce(bedrockChat(
+                "Recomendo Elden Ring, disponível em " +
+                "https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=14 " +
+                "por R$ 274,50. Um jogo incrível de souls!"
+            ));
+        const result = await handler(makeEvent({ message: "souls game" }));
+        expect(result.statusCode).toBe(200);
+        const { response } = JSON.parse(result.body);
+        // "Elden Ring" está no texto mas id=14 é Tyranny — deve falhar na verificação de consistência
+        expect(response).toMatch(/reformule|não consegui/i);
+    });
+
+    it("link com ID válido e nome correto ao redor → passa normalmente", async () => {
+        // O modelo menciona "Elden Ring" e usa o ID correto 18.
+        mockBedrockSend
+            .mockRejectedValueOnce(new Error("embed fail")) // lexical fallback
+            .mockResolvedValueOnce(bedrockChat(
+                "Recomendo Elden Ring, disponível em " +
+                "https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=18 " +
+                "por R$ 274,50."
+            ));
+        const result = await handler(makeEvent({ message: "souls game" }));
+        expect(result.statusCode).toBe(200);
+        const { response } = JSON.parse(result.body);
+        expect(response).toContain("Elden Ring");
+        expect(response).not.toMatch(/reformule|não consegui/i);
     });
 });

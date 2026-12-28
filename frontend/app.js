@@ -314,7 +314,13 @@ function adicionarAoCarrinho(idProduto) {
     const produto = produtosGlobais.find(p => p.id === idProduto);
     if (!produto) return;
 
-    carrinho.push(produto);
+    // Incrementa quantidade se o item já estiver no carrinho (mesmo id, mesmo tipo)
+    const existente = carrinho.find(p => p.id === produto.id && p.tipo !== 'dlc' && p.tipo !== 'assinatura');
+    if (existente) {
+        existente.quantidade = (existente.quantidade || 1) + 1;
+    } else {
+        carrinho.push({ ...produto, quantidade: 1 });
+    }
     persistirCarrinhoAtivo();
     atualizarCarrinhoHTML();
     abrirCarrinho();

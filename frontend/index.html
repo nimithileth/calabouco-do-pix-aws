@@ -639,9 +639,12 @@
             // Itálico *texto* e _texto_ (sem colidir com negrito)
             .replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '<em>$1</em>')
             .replace(/(?<!_)_(?!_)(.+?)(?<!_)_(?!_)/g, '<em>$1</em>')
-            // Links Markdown [texto](url) — abre em nova aba
+            // Links Markdown [texto](url) — abre em nova aba, só permite http(s)
             .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,
                 '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#c8a84b;text-decoration:underline;">$1</a>')
+            // URLs soltas de produto (fallback: modelo não usou Markdown) → link amigável
+            .replace(/(?<![("'>])(https?:\/\/[^\s<>"']+\/produto\.html\?id=\d+)/g,
+                '<a href="$1" target="_blank" rel="noopener noreferrer" style="color:#c8a84b;text-decoration:underline;">Ver página do jogo</a>')
             // Itens de lista com hífen ou asterisco no início da linha
             .replace(/^[\-\*]\s+(.+)$/gm, '<span style="display:block;padding-left:12px;">• $1</span>')
             // Quebras de linha duplas → parágrafo

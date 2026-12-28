@@ -53,18 +53,24 @@ export class InfraStack extends cdk.Stack {
 
     // ─── 1. DynamoDB ───────────────────────────────────────────────────────────
 
+    // removalPolicy: DESTROY é intencional — ambiente de demo/portfólio para facilitar limpeza.
+    // Em produção real substitua por RETAIN.
     const productsTable = new dynamodb.Table(this, 'ProductsTable', {
       tableName: 'CalaboucoProducts',
       partitionKey: { name: 'id', type: dynamodb.AttributeType.NUMBER },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
     });
 
+    // removalPolicy: DESTROY é intencional — ambiente de demo/portfólio para facilitar limpeza.
+    // Em produção real substitua por RETAIN.
     const ordersTable = new dynamodb.Table(this, 'OrdersTable', {
       tableName: 'CalaboucoOrders',
       partitionKey: { name: 'orderId', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
     });
 
     ordersTable.addGlobalSecondaryIndex({
@@ -99,6 +105,10 @@ export class InfraStack extends cdk.Stack {
       runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'autoConfirmUser.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
+      environment: {
+        // ⚠️  Remover (ou definir como 'false') antes de ir para produção real.
+        ALLOW_AUTO_CONFIRM: 'true',
+      },
     });
 
     const userPool = new cognito.UserPool(this, 'CalaboucoUserPool', {
@@ -128,6 +138,7 @@ export class InfraStack extends cdk.Stack {
       runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'createOrder.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
+      timeout: cdk.Duration.seconds(15),
       environment: {
         ORDERS_TABLE: ordersTable.tableName,
         PRODUCTS_TABLE: productsTable.tableName,
@@ -167,14 +178,17 @@ export class InfraStack extends cdk.Stack {
 
     // ─── 6. Lambdas de IA (Desafio 2) ─────────────────────────────────────────
 
-    // Política IAM mínima para Bedrock — apenas InvokeModel nas duas Lambdas de IA
+    // Política IAM mínima para Bedrock — apenas InvokeModel nos dois modelos específicos utilizados
     const bedrockInvokePolicy = new iam.Policy(this, 'BedrockInvokePolicy', {
       policyName: 'CalaboucoBedrockInvokePolicy',
       statements: [
         new iam.PolicyStatement({
           effect: iam.Effect.ALLOW,
           actions: ['bedrock:InvokeModel'],
-          resources: ['*'], // Bedrock não suporta ARN por modelo individual no IAM — restrição por serviço
+          resources: [
+            `arn:aws:bedrock:${this.region}::foundation-model/amazon.titan-embed-text-v2:0`,
+            `arn:aws:bedrock:${this.region}::foundation-model/${bedrockModelParam.valueAsString}`,
+          ],
         }),
       ],
     });
@@ -209,6 +223,7 @@ export class InfraStack extends cdk.Stack {
     // ─── 7. API Gateway ───────────────────────────────────────────────────────
 
     const httpApi = new apigwv2.HttpApi(this, 'CalaboucoHttpApi', {
+      createDefaultStage: false,
       corsPreflight: {
         allowOrigins: [allowedOriginParam.valueAsString],
         allowMethods: [
@@ -217,6 +232,17 @@ export class InfraStack extends cdk.Stack {
           apigwv2.CorsHttpMethod.OPTIONS,
         ],
         allowHeaders: ['Content-Type', 'Authorization'],
+      },
+    });
+
+    // Stage $default explícito com throttling para proteger endpoints públicos (/chat, /search)
+    // contra abuso de custo via Bedrock.
+    new apigwv2.HttpStage(this, 'CalaboucoDefaultStage', {
+      httpApi,
+      autoDeploy: true,
+      throttle: {
+        rateLimit: 50,   // requisições/segundo em regime estacionário
+        burstLimit: 100, // pico máximo de requisições simultâneas
       },
     });
 

@@ -159,4 +159,36 @@ describe('createOrder handler (server-side pricing)', () => {
     const result = await handler(event);
     expect(result.statusCode).toBe(500);
   });
+
+  // ─── Validação de quantidade ───────────────────────────────────────────────
+
+  it('quantidade negativa é sanitizada para 1', async () => {
+    const event = makeEvent({ itens: [{ id: 1, quantidade: -5 }] });
+    await handler(event);
+    const putCall = PutCommand.mock.calls[0][0];
+    expect(putCall.Item.itens[0].quantidade).toBe(1);
+  });
+
+  it('quantidade zero é sanitizada para 1', async () => {
+    const event = makeEvent({ itens: [{ id: 1, quantidade: 0 }] });
+    await handler(event);
+    const putCall = PutCommand.mock.calls[0][0];
+    expect(putCall.Item.itens[0].quantidade).toBe(1);
+  });
+
+  it('quantidade muito alta (> 99) é truncada para 99', async () => {
+    const event = makeEvent({ itens: [{ id: 1, quantidade: 9999 }] });
+    await handler(event);
+    const putCall = PutCommand.mock.calls[0][0];
+    expect(putCall.Item.itens[0].quantidade).toBe(99);
+  });
+
+  it('retorna 400 quando carrinho tem mais de 50 itens', async () => {
+    const itensDemais = Array.from({ length: 51 }, (_, i) => ({ id: 1, quantidade: 1 }));
+    const result = await handler(makeEvent({ itens: itensDemais }));
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(result.body).message).toMatch(/50 itens/i);
+    // Não deve ter chamado DynamoDB
+    expect(mockDynamoSend).not.toHaveBeenCalled();
+  });
 });

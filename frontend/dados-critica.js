@@ -226,9 +226,9 @@ function buscarMetadadosJogo(nomeJogo) {
   );
 
   return chaveEncontrada ? METADADOS_JOGOS[chaveEncontrada] : {
-    nota: 85,
-    fonte: "Metacritic",
-    selo: "Geralmente Favorável",
+    nota: null,
+    fonte: "Catálogo Calabouço do Pix",
+    selo: "Sem nota",
     totalPremios: 1,
     premios: ["Seleção Oficial do Calabouço"]
   };

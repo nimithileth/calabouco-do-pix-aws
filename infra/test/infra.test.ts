@@ -9,6 +9,11 @@
  *  RF-05: SNS topic CalaboucoAlerts + 4 alarmes + AWS Budget
  *  RF-06 (infra): todos os asserts acima
  *  RF-11: ResponseHeadersPolicy com X-Frame-Options: DENY
+ *  RF-SEC-01: AutoConfirmUser controlada por ALLOW_AUTO_CONFIRM env var
+ *  RF-SEC-02: Bedrock IAM restrito por ARN de modelo
+ *  RF-SEC-03: Throttling no stage $default da API
+ *  RF-SEC-04: CreateOrderFn com timeout explícito de 15s
+ *  RF-SEC-05: Tabelas DynamoDB com Point-in-Time Recovery habilitado
  */
 
 import * as cdk from 'aws-cdk-lib';
@@ -63,6 +68,13 @@ describe('DynamoDB', () => {
     const tables = template.findResources('AWS::DynamoDB::Table');
     Object.values(tables).forEach((t: any) => {
       expect(t.DeletionPolicy).toBe('Delete');
+    });
+  });
+
+  it('ambas as tabelas têm Point-in-Time Recovery habilitado (RF-SEC-05)', () => {
+    const tables = template.findResources('AWS::DynamoDB::Table');
+    Object.values(tables).forEach((t: any) => {
+      expect(t.Properties.PointInTimeRecoverySpecification?.PointInTimeRecoveryEnabled).toBe(true);
     });
   });
 });
@@ -204,6 +216,24 @@ describe('Lambda Functions', () => {
     template.hasResourceProperties('AWS::Lambda::Function', {
       Runtime: 'nodejs22.x',
       Handler: 'autoConfirmUser.handler',
+    });
+  });
+
+  it('a função AutoConfirmUser tem ALLOW_AUTO_CONFIRM=true no environment (RF-SEC-01)', () => {
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Runtime: 'nodejs22.x',
+      Handler: 'autoConfirmUser.handler',
+      Environment: {
+        Variables: { ALLOW_AUTO_CONFIRM: 'true' },
+      },
+    });
+  });
+
+  it('a função CreateOrder tem timeout explícito de 15s (RF-SEC-04)', () => {
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Runtime: 'nodejs22.x',
+      Handler: 'createOrder.handler',
+      Timeout: 15,
     });
   });
 });
@@ -468,6 +498,31 @@ describe('IA — Lambdas de busca e chat (Desafio 2)', () => {
     });
   });
 
+  it('a política IAM do Bedrock usa ARNs específicos de modelo, não "*" (RF-SEC-02)', () => {
+    const policies = template.findResources('AWS::IAM::Policy', {
+      Properties: {
+        PolicyDocument: {
+          Statement: Match.arrayWith([
+            Match.objectLike({ Action: 'bedrock:InvokeModel', Effect: 'Allow' }),
+          ]),
+        },
+      },
+    });
+    Object.values(policies).forEach((p: any) => {
+      p.Properties.PolicyDocument.Statement.forEach((stmt: any) => {
+        if (stmt.Action === 'bedrock:InvokeModel') {
+          const resources: string[] = Array.isArray(stmt.Resource) ? stmt.Resource : [stmt.Resource];
+          resources.forEach((r: any) => {
+            // Aceita string ou objeto CloudFormation (Fn::Join etc.) — mas nunca o wildcard literal
+            if (typeof r === 'string') {
+              expect(r).not.toBe('*');
+            }
+          });
+        }
+      });
+    });
+  });
+
   it('cria rota GET /search (busca semântica pública)', () => {
     template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
       RouteKey: 'GET /search',
@@ -487,6 +542,29 @@ describe('IA — Lambdas de busca e chat (Desafio 2)', () => {
     template.hasResourceProperties('AWS::CloudWatch::Alarm', {
       AlarmName: 'CalaboucoChatRagErrors',
     });
+  });
+});
+
+// ─── Segurança — throttling e stage (RF-SEC-03) ──────────────────────────────
+
+describe('Throttling e Stage (RF-SEC-03)', () => {
+  it('existe um HttpStage com throttling configurado no stage $default', () => {
+    template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+      StageName: '$default',
+      DefaultRouteSettings: Match.objectLike({
+        ThrottlingRateLimit: Match.anyValue(),
+        ThrottlingBurstLimit: Match.anyValue(),
+      }),
+    });
+  });
+
+  it('o ThrottlingRateLimit é maior que zero', () => {
+    const stages = template.findResources('AWS::ApiGatewayV2::Stage', {
+      Properties: { StageName: '$default' },
+    });
+    const stage = Object.values(stages)[0] as any;
+    expect(stage.Properties.DefaultRouteSettings.ThrottlingRateLimit).toBeGreaterThan(0);
+    expect(stage.Properties.DefaultRouteSettings.ThrottlingBurstLimit).toBeGreaterThan(0);
   });
 });
 

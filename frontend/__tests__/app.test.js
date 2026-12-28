@@ -427,3 +427,80 @@ describe('IA — identidade visual e widget de chat (Desafio 2)', () => {
     });
   });
 });
+
+// ─── renderMarkdownSafe — testes de comportamento ────────────────────────────
+//
+// Extrai e executa a implementação real de index.html via vm, garantindo que os
+// testes exercitem exatamente o código de produção sem duplicar lógica.
+
+const vm = require('vm');
+
+// Extrai o corpo da função renderMarkdownSafe do index.html
+function carregarRenderMarkdownSafe() {
+  const src = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+  // Captura tudo entre "function renderMarkdownSafe(text) {" e o "}" que fecha
+  // a função no mesmo nível (heurística: procura a próxima linha que começa com
+  // exatamente 4 espaços + "}" após o início da função).
+  const match = src.match(/function renderMarkdownSafe\(text\) \{([\s\S]+?)\n    \}/);
+  if (!match) throw new Error('renderMarkdownSafe não encontrada em index.html');
+  const fnSrc = `function renderMarkdownSafe(text) {${match[1]}\n    }`;
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(fnSrc, ctx);
+  return ctx.renderMarkdownSafe;
+}
+
+describe('renderMarkdownSafe — conversão de Markdown para HTML', () => {
+  let render;
+
+  beforeAll(() => {
+    render = carregarRenderMarkdownSafe();
+  });
+
+  it('converte **negrito** em <strong>', () => {
+    const out = render('**texto em negrito**');
+    expect(out).toContain('<strong>texto em negrito</strong>');
+    expect(out).not.toContain('**');
+  });
+
+  it('converte *itálico* em <em>', () => {
+    const out = render('*texto em itálico*');
+    expect(out).toContain('<em>texto em itálico</em>');
+    expect(out).not.toMatch(/(?<!\w)\*texto em itálico\*(?!\w)/);
+  });
+
+  it('converte [texto](url) em <a> com target="_blank" rel="noopener noreferrer"', () => {
+    const out = render('[Ver jogo](https://example.com/produto.html?id=1)');
+    expect(out).toContain('<a href="https://example.com/produto.html?id=1"');
+    expect(out).toContain('target="_blank"');
+    expect(out).toContain('rel="noopener noreferrer"');
+    expect(out).toContain('>Ver jogo</a>');
+  });
+
+  it('link Markdown com URL não-http(s) não é convertido em <a>', () => {
+    const out = render('[Clique](javascript:alert(1))');
+    // A regex exige https?:// — javascript: não deve virar link
+    expect(out).not.toContain('<a href="javascript:');
+  });
+
+  it('URL solta de produto vira link "Ver página do jogo"', () => {
+    const out = render('Veja em https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=14 agora');
+    expect(out).toContain('>Ver página do jogo</a>');
+    expect(out).toContain('target="_blank"');
+    expect(out).toContain('rel="noopener noreferrer"');
+    // A URL crua não deve aparecer como texto visível
+    expect(out).not.toMatch(/https:\/\/[^\s<"]+\/produto\.html\?id=14(?=[^"])/);
+  });
+
+  it('escapa HTML malicioso antes de processar Markdown (anti-XSS)', () => {
+    const out = render('<script>alert("xss")</script>');
+    expect(out).not.toContain('<script>');
+    expect(out).toContain('&lt;script&gt;');
+  });
+
+  it('escapa atributos injetados via texto', () => {
+    const out = render('" onmouseover="alert(1)');
+    expect(out).not.toContain('" onmouseover="');
+    expect(out).toContain('&quot;');
+  });
+});

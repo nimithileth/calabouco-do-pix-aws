@@ -22,6 +22,15 @@ export const handler = async (event) => {
             };
         }
 
+        // Limita o array a 50 itens para evitar payloads abusivos
+        if (itens.length > 50) {
+            return {
+                statusCode: 400,
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ message: "O carrinho não pode ter mais de 50 itens." }),
+            };
+        }
+
         // Cupons reservados para implementação futura
         if (codigoCupom) {
             return {
@@ -49,7 +58,9 @@ export const handler = async (event) => {
                 };
             }
 
-            const quantidade = Number(item.quantidade) || 1;
+            // Sanitiza quantidade: rejeita valores inválidos, negativos, zero ou absurdos.
+            // Resultado sempre inteiro entre 1 e 99.
+            const quantidade = Math.max(1, Math.min(99, Math.floor(Number(item.quantidade) || 1)));
             const precoUnitario = produto.preco;
             const subtotal = precoUnitario * quantidade;
             totalBruto += subtotal;
@@ -95,6 +106,10 @@ export const handler = async (event) => {
         }));
 
         // Publica evento OrderCreated no EventBridge
+        // LIMITAÇÃO ARQUITETURAL: a sequência PutCommand → PutEventsCommand não é atômica.
+        // Se o EventBridge falhar após o DynamoDB gravar, o pedido fica em PENDING sem ser
+        // processado. Melhoria futura: Outbox Pattern (gravar o evento no DynamoDB e usar
+        // DynamoDB Streams para publicar de forma confiável) ou Transactional Outbox.
         await ebClient.send(new PutEventsCommand({
             Entries: [
                 {

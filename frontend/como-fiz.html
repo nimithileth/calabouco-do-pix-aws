@@ -158,7 +158,7 @@
             <p style="margin-top: 10px;">
                 Toda a infraestrutura é definida como código em
                 <strong>AWS CDK TypeScript</strong> — nenhum recurso criado manualmente no console.
-                197 testes automatizados (infra + backend + frontend) garantem que nada quebra a cada push.
+                231 testes automatizados (infra + backend + frontend) garantem que nada quebra a cada push.
             </p>
             <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
                 <span class="cmf-tag">Node.js 22</span>
@@ -166,7 +166,7 @@
                 <span class="cmf-tag">TypeScript</span>
                 <span class="cmf-tag">Amazon Bedrock</span>
                 <span class="cmf-tag">GitHub Actions</span>
-                <span class="cmf-tag">Jest 197 testes</span>
+                <span class="cmf-tag">Jest 231 testes</span>
             </div>
         </div>
 
@@ -246,6 +246,84 @@ Navegador ──▶ CloudFront (OAC) ──▶ S3 (front-end estático)
                     Busca o preço oficial no DynamoDB de Produtos e recalcula
                     total e desconto PIX (5%) no servidor.
                 </div>
+            </div>
+        </div>
+
+        <!-- ─── SEGURANÇA E HARDENING ─────────────────────────────────── -->
+        <div class="cmf-section">
+            <h2>Segurança e hardening</h2>
+            <p>
+                Após a base funcional, várias camadas de proteção foram endurecidas
+                para reduzir superfície de ataque, prevenir abuso de custo e melhorar
+                a rastreabilidade.
+            </p>
+
+            <div class="cmf-grid">
+                <div class="cmf-card">
+                    <strong>IAM do Bedrock por ARN de modelo</strong>
+                    A política <code>CalaboucoBedrockInvokePolicy</code> especifica
+                    os ARNs exatos dos dois modelos usados
+                    (<code>titan-embed-text-v2:0</code> e o modelo configurável via
+                    parâmetro CDK), em vez de <code>resources: ['*']</code>.
+                </div>
+                <div class="cmf-card">
+                    <strong>Throttling no API Gateway</strong>
+                    O stage <code>$default</code> é criado explicitamente com
+                    <code>rateLimit: 50 req/s</code> e <code>burstLimit: 100</code>.
+                    Sem isso, um burst protegeria diretamente ao Bedrock, podendo
+                    gerar custo descontrolado.
+                </div>
+                <div class="cmf-card">
+                    <strong>ALLOW_AUTO_CONFIRM controlado por env</strong>
+                    O trigger preSignUp só confirma usuários automaticamente se
+                    <code>ALLOW_AUTO_CONFIRM === 'true'</code>. Sem a variável,
+                    o handler é um no-op — seguro para produção sem alterar código.
+                </div>
+                <div class="cmf-card">
+                    <strong>Validação de payload em createOrder</strong>
+                    Array <code>itens</code> rejeitado (HTTP 400) se tiver mais de 50
+                    entradas. Quantidade sanitizada para o intervalo [1, 99] com
+                    <code>Math.max(1, Math.min(99, Math.floor(...)))</code> — sem
+                    negativos, zero ou valores absurdos.
+                </div>
+                <div class="cmf-card">
+                    <strong>Expiração de JWT no frontend</strong>
+                    <code>obterUsuarioLogado()</code> decodifica o payload do token
+                    com <code>atob</code> e verifica o campo <code>exp</code>. Token
+                    expirado ou malformado limpa a sessão e retorna <code>null</code>,
+                    prevenindo erros 401 silenciosos no checkout.
+                </div>
+                <div class="cmf-card">
+                    <strong>Markdown seguro no chat (anti-XSS)</strong>
+                    <code>renderMarkdownSafe()</code> escapa HTML antes de qualquer
+                    substituição Markdown. Links exigem esquema <code>https?://</code>.
+                    URLs de produto soltas (fallback do modelo) viram
+                    <em>"Ver página do jogo"</em> em vez de expor a URL crua.
+                </div>
+                <div class="cmf-card">
+                    <strong>Log sanitizado em getOrders</strong>
+                    <code>console.error</code> registra apenas <code>error.message</code>,
+                    sem o objeto SDK completo — ARNs, nomes de tabela e stack traces
+                    não aparecem no CloudWatch.
+                </div>
+                <div class="cmf-card">
+                    <strong>processOrder em batch loop</strong>
+                    O handler usa <code>for (const record of event.Records)</code>
+                    em vez de <code>event.Records[0]</code>. Com <code>batchSize=1</code>
+                    o comportamento atual é idêntico; o loop garante corretude se o
+                    tamanho do batch for aumentado no futuro.
+                </div>
+            </div>
+
+            <div class="cmf-highlight" style="margin-top: 16px;">
+                <strong>Trade-offs de portfólio/demo documentados:</strong>
+                <code>removalPolicy: DESTROY</code> nas tabelas facilita limpeza com
+                <code>cdk destroy</code> (em produção: <code>RETAIN</code>).
+                <code>ScanCommand</code> em getProducts é suficiente para 20 itens —
+                custo e latência negligenciáveis. A sequência
+                <code>PutCommand → PutEventsCommand</code> em createOrder não é atômica:
+                falha no EventBridge após gravar no DynamoDB deixa o pedido em PENDING
+                sem ser processado. Melhoria futura: Outbox Pattern via DynamoDB Streams.
             </div>
         </div>
 
@@ -393,27 +471,36 @@ Lambda chatRag
         <div class="cmf-section">
             <h2>Testes automatizados e documentação</h2>
             <p>
-                O projeto tem <strong>197 testes</strong> distribuídos em três suites
+                O projeto tem <strong>231 testes</strong> distribuídos em três suites
                 independentes, todos rodando no GitHub Actions a cada push ou pull
                 request para <code>main</code>:
             </p>
             <ul style="margin-top: 10px;">
                 <li>
-                    <strong>Infra CDK (55 testes):</strong> valida cada recurso da stack
-                    CloudFormation sintetizada — tabelas, filas, Lambdas, rotas, IAM,
-                    alarmes, budget e ResponseHeadersPolicy.
+                    <strong>Infra CDK (61 testes):</strong> valida cada recurso da stack
+                    CloudFormation sintetizada — tabelas (com PITR), filas, Lambdas,
+                    stage <code>$default</code> com throttling, IAM Bedrock restrito
+                    por ARN de modelo, <code>ALLOW_AUTO_CONFIRM</code> na env da Lambda
+                    Cognito, timeout explícito em <code>createOrder</code>,
+                    ResponseHeadersPolicy, alarmes, budget e Outputs.
                 </li>
                 <li>
-                    <strong>Backend (77 testes):</strong> testes unitários com mocks do
-                    AWS SDK para todas as 7 Lambdas, incluindo idempotência SQS,
-                    validação server-side de preços, autorização por propriedade nos
-                    pedidos, busca semântica (cosseno + fallback) e chatRag
-                    (anti-alucinação, detecção de preço, validação pós-resposta).
+                    <strong>Backend (94 testes):</strong> testes unitários com mocks do
+                    AWS SDK para todas as 7 Lambdas — incluindo sanitização de quantidade
+                    (negativa, zero, muito alta) e limite de 50 itens em createOrder;
+                    batch com múltiplos records em processOrder; mismatch id/nome na
+                    validação pós-resposta do chatRag; <code>ALLOW_AUTO_CONFIRM</code>
+                    habilitada e desabilitada em autoConfirmUser; log sanitizado em
+                    getOrders.
                 </li>
                 <li>
-                    <strong>Frontend (65 testes):</strong> lógica de auth, carrinho,
-                    checkout, GEO (robots.txt, sitemap, llms.txt, JSON-LD, og:image)
-                    e identidade visual (logo, widget de chat).
+                    <strong>Frontend (76 testes):</strong> lógica de auth (incluindo JWT
+                    expirado), carrinho com incremento de quantidade,
+                    <code>renderMarkdownSafe</code> (negrito, itálico, links Markdown com
+                    <code>rel="noopener noreferrer"</code>, URL solta → "Ver página do
+                    jogo", escape XSS, bloqueio de <code>javascript:</code>), GEO
+                    (robots.txt, sitemap, llms.txt, JSON-LD, og:image) e identidade
+                    visual (logo, widget de chat).
                 </li>
             </ul>
 

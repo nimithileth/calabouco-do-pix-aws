@@ -38,6 +38,27 @@ function obterUsuarioLogado() {
     const token = localStorage.getItem('cognitoIdToken');
     const email = localStorage.getItem('cognitoUserEmail');
     if (!token || !email) return null;
+
+    // Verifica expiração do token decodificando o payload JWT (sem verificar assinatura).
+    // Tokens expirados causam 401 silencioso no checkout — melhor detectar aqui.
+    try {
+        const payloadB64 = token.split('.')[1];
+        if (payloadB64) {
+            const payload = JSON.parse(atob(payloadB64.replace(/-/g, '+').replace(/_/g, '/')));
+            if (payload.exp && Date.now() / 1000 > payload.exp) {
+                // Token expirado — limpa sessão e retorna null para forçar novo login
+                localStorage.removeItem('cognitoIdToken');
+                localStorage.removeItem('cognitoUserEmail');
+                return null;
+            }
+        }
+    } catch (_) {
+        // JWT malformado — trata como sessão inválida
+        localStorage.removeItem('cognitoIdToken');
+        localStorage.removeItem('cognitoUserEmail');
+        return null;
+    }
+
     return { token, email };
 }
 

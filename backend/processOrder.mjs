@@ -5,48 +5,51 @@ import crypto from "node:crypto";
 const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 
 export const handler = async (event) => {
-    // RF-01: handler agora consome eventos do SQS.
+    // RF-01: handler consome eventos do SQS.
     // O EventBridge serializa o envelope completo no body do record SQS.
-    const record = event.Records[0];
-    const envelope = JSON.parse(record.body);
-    const pedido = envelope.detail;
+    // Processa todos os registros do batch (batchSize=1 na CDK, mas o loop
+    // garante corretude se o batchSize for aumentado no futuro).
+    for (const record of event.Records) {
+        const envelope = JSON.parse(record.body);
+        const pedido = envelope.detail;
 
-    console.log(`Processando pedido ${pedido.orderId} de ${pedido.userEmail}...`);
+        console.log(`Processando pedido ${pedido.orderId} de ${pedido.userEmail}...`);
 
-    const chavesGeradas = (pedido.itens || []).map((item) => ({
-        item: item.nome,
-        chaveAtivacao: `PIX-${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
-    }));
-
-    try {
-        // Escrita atômica com ConditionExpression para garantir idempotência.
-        // Se o pedido já foi confirmado (status = CONFIRMED), a condição falha
-        // e o ConditionalCheckFailedException é capturado abaixo sem relançar.
-        // Sem try/catch para falhas reais de DynamoDB: a exceção sobe para o SQS,
-        // que aplica retry e, após maxReceiveCount=3, move para a DLQ.
-        await docClient.send(new UpdateCommand({
-            TableName: process.env.ORDERS_TABLE,
-            Key: { orderId: pedido.orderId },
-            UpdateExpression: "SET #st = :status, chaves = :chaves, processedAt = :processedAt",
-            ConditionExpression: "attribute_not_exists(#st) OR #st = :pending",
-            ExpressionAttributeNames: { "#st": "status" },
-            ExpressionAttributeValues: {
-                ":status": "CONFIRMED",
-                ":chaves": chavesGeradas,
-                ":processedAt": new Date().toISOString(),
-                ":pending": "PENDING",
-            },
+        const chavesGeradas = (pedido.itens || []).map((item) => ({
+            item: item.nome,
+            chaveAtivacao: `PIX-${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
         }));
 
-        console.log(`Pedido ${pedido.orderId} confirmado com sucesso!`);
-    } catch (err) {
-        if (err.name === "ConditionalCheckFailedException") {
-            // Pedido já confirmado — mensagem duplicada do SQS (at-least-once delivery).
-            // Tratar como idempotência: não relançar, não mover para DLQ.
-            console.log(`Pedido ${pedido.orderId} já estava CONFIRMED — mensagem duplicada ignorada.`);
-            return;
+        try {
+            // Escrita atômica com ConditionExpression para garantir idempotência.
+            // Se o pedido já foi confirmado (status = CONFIRMED), a condição falha
+            // e o ConditionalCheckFailedException é capturado abaixo sem relançar.
+            // Sem try/catch para falhas reais de DynamoDB: a exceção sobe para o SQS,
+            // que aplica retry e, após maxReceiveCount=3, move para a DLQ.
+            await docClient.send(new UpdateCommand({
+                TableName: process.env.ORDERS_TABLE,
+                Key: { orderId: pedido.orderId },
+                UpdateExpression: "SET #st = :status, chaves = :chaves, processedAt = :processedAt",
+                ConditionExpression: "attribute_not_exists(#st) OR #st = :pending",
+                ExpressionAttributeNames: { "#st": "status" },
+                ExpressionAttributeValues: {
+                    ":status": "CONFIRMED",
+                    ":chaves": chavesGeradas,
+                    ":processedAt": new Date().toISOString(),
+                    ":pending": "PENDING",
+                },
+            }));
+
+            console.log(`Pedido ${pedido.orderId} confirmado com sucesso!`);
+        } catch (err) {
+            if (err.name === "ConditionalCheckFailedException") {
+                // Pedido já confirmado — mensagem duplicada do SQS (at-least-once delivery).
+                // Tratar como idempotência: não relançar, não mover para DLQ.
+                console.log(`Pedido ${pedido.orderId} já estava CONFIRMED — mensagem duplicada ignorada.`);
+                continue;
+            }
+            // Falha real (rede, throttle, etc.) — propaga para o SQS fazer retry → DLQ
+            throw err;
         }
-        // Falha real (rede, throttle, etc.) — propaga para o SQS fazer retry → DLQ
-        throw err;
     }
 };
