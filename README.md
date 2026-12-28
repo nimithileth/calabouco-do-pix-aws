@@ -343,7 +343,7 @@ cd infra
 node node_modules/jest/bin/jest.js --no-coverage --forceExit
 ```
 
-Valida: DynamoDB (tabelas, GSI, PITR), SQS+DLQ, EventBridge, Cognito (trigger + `ALLOW_AUTO_CONFIRM`), 7 Lambdas (handlers, envs, timeout de `createOrder` e de `processOrder` abaixo do visibilityTimeout da fila), 8 rotas API, stage `$default` com throttling, S3, CloudFront, ResponseHeadersPolicy, IAM Bedrock restrito por ARN, 6 alarmes, Budget, Outputs.
+Valida: DynamoDB (tabelas, GSI, PITR), SQS+DLQ, EventBridge, Cognito (trigger + `ALLOW_AUTO_CONFIRM`), 7 Lambdas (handlers, envs, timeout de `createOrder` e de `processOrder` abaixo do visibilityTimeout da fila), 6 rotas API, stage `$default` com throttling, S3, CloudFront, ResponseHeadersPolicy, IAM Bedrock restrito por ARN, 6 alarmes, Budget, Outputs.
 
 ### Backend (`backend/`) — 163 testes
 
