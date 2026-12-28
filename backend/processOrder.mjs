@@ -13,7 +13,7 @@ export const handler = async (event) => {
         const envelope = JSON.parse(record.body);
         const pedido = envelope.detail;
 
-        console.log(`Processando pedido ${pedido.orderId} de ${pedido.userEmail}...`);
+        console.log(`Processando pedido ${pedido.orderId}...`);
 
         // Uma chave por UNIDADE comprada (quantidade 3 → 3 chaves distintas), não por linha.
         const chavesGeradas = (pedido.itens || []).flatMap((item) => {

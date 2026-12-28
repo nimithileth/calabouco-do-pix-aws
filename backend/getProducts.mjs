@@ -21,7 +21,7 @@ export const handler = async () => {
             body: JSON.stringify(produtosOrdenados),
         };
     } catch (error) {
-        console.error("Erro ao buscar produtos:", error);
+        console.error("Erro ao buscar produtos:", error?.message ?? "erro desconhecido");
         return {
             statusCode: 500,
             headers: { "Content-Type": "application/json; charset=utf-8" },
