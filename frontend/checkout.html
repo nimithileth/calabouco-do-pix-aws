@@ -143,10 +143,13 @@
                     ? `${item.id}-${item.planoId}`
                     : String(item.id);
                 const existente = acc.find(i => i._chave === chave);
+                // Linhas do carrinho podem trazer `quantidade` (incremento em app.js) ou ser
+                // cópias repetidas sem o campo (regravado por carrinho.html): soma os dois casos.
+                const qtdItem = Math.max(1, Math.floor(Number(item.quantidade) || 1));
                 if (existente) {
-                    existente.quantidade++;
+                    existente.quantidade += qtdItem;
                 } else {
-                    acc.push({ ...item, quantidade: 1, _chave: chave });
+                    acc.push({ ...item, quantidade: qtdItem, _chave: chave });
                 }
                 return acc;
             }, []);

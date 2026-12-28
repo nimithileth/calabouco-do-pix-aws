@@ -10,7 +10,7 @@ export const handler = async (event) => {
         if (!userEmail) {
             return {
                 statusCode: 401,
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json; charset=utf-8" },
                 body: JSON.stringify({ message: "Token inválido ou ausente." }),
             };
         }
@@ -27,7 +27,7 @@ export const handler = async (event) => {
             if (!Item) {
                 return {
                     statusCode: 404,
-                    headers: { "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json; charset=utf-8" },
                     body: JSON.stringify({ message: "Pedido não encontrado." }),
                 };
             }
@@ -36,14 +36,14 @@ export const handler = async (event) => {
             if (Item.userEmail !== userEmail) {
                 return {
                     statusCode: 403,
-                    headers: { "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json; charset=utf-8" },
                     body: JSON.stringify({ message: "Acesso negado." }),
                 };
             }
 
             return {
                 statusCode: 200,
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json; charset=utf-8" },
                 body: JSON.stringify(Item),
             };
         }
@@ -59,7 +59,7 @@ export const handler = async (event) => {
 
         return {
             statusCode: 200,
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json; charset=utf-8" },
             body: JSON.stringify(Items),
         };
     } catch (error) {
@@ -68,7 +68,7 @@ export const handler = async (event) => {
         console.error("Erro ao consultar pedidos:", error?.message ?? "erro desconhecido");
         return {
             statusCode: 500,
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json; charset=utf-8" },
             body: JSON.stringify({ message: "Erro interno ao consultar pedidos." }),
         };
     }

@@ -92,13 +92,13 @@ describe('getProducts handler', () => {
     expect(body.message).toMatch(/erro interno/i);
   });
 
-  it('define Content-Type application/json em todos os casos', async () => {
+  it('define Content-Type application/json; charset=utf-8 em todos os casos', async () => {
     mockSend.mockResolvedValueOnce({ Items: [] });
     const ok = await handler();
-    expect(ok.headers['Content-Type']).toBe('application/json');
+    expect(ok.headers['Content-Type']).toBe('application/json; charset=utf-8');
 
     mockSend.mockRejectedValueOnce(new Error('boom'));
     const err = await handler();
-    expect(err.headers['Content-Type']).toBe('application/json');
+    expect(err.headers['Content-Type']).toBe('application/json; charset=utf-8');
   });
 });

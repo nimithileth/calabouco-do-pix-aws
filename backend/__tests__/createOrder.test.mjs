@@ -159,7 +159,7 @@ describe('createOrder handler (server-side pricing)', () => {
     const result = await handler(event);
     expect(result.statusCode).toBe(500);
   });
-
+ 
   // ─── Validação de quantidade ───────────────────────────────────────────────
 
   it('quantidade negativa é sanitizada para 1', async () => {
@@ -190,5 +190,47 @@ describe('createOrder handler (server-side pricing)', () => {
     expect(JSON.parse(result.body).message).toMatch(/50 itens/i);
     // Não deve ter chamado DynamoDB
     expect(mockDynamoSend).not.toHaveBeenCalled();
+  });
+
+  // ─── Validação de metodoPagamento ──────────────────────────────────────────
+
+  it('metodoPagamento inválido ("boleto") → 400 e nada é gravado nem publicado', async () => {
+    const result = await handler(makeEvent({ metodoPagamento: 'boleto' }));
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(result.body).message).toBe('Método de pagamento inválido.');
+    expect(mockDynamoSend).not.toHaveBeenCalled();
+    expect(mockEbSend).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['null', null],
+    ['número', 123],
+    ['objeto', { tipo: 'pix' }],
+    ['string vazia', ''],
+    ['caixa diferente ("PIX")', 'PIX'],
+  ])('metodoPagamento %s → 400', async (_rotulo, valor) => {
+    const result = await handler(makeEvent({ metodoPagamento: valor }));
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(result.body).message).toBe('Método de pagamento inválido.');
+    expect(mockDynamoSend).not.toHaveBeenCalled();
+  });
+
+  it('metodoPagamento ausente → assume "cartao" (202, sem desconto)', async () => {
+    // JSON.stringify descarta `undefined`, então o campo não chega ao handler
+    const result = await handler(makeEvent({ metodoPagamento: undefined }));
+    expect(result.statusCode).toBe(202);
+    const putCall = PutCommand.mock.calls[0][0];
+    expect(putCall.Item.metodoPagamento).toBe('cartao');
+    expect(putCall.Item.desconto).toBe(0);
+  });
+
+  // ─── Content-Type com charset ──────────────────────────────────────────────
+
+  it('respostas de sucesso e de erro usam Content-Type com charset=utf-8', async () => {
+    const ok = await handler(makeEvent());
+    expect(ok.headers['Content-Type']).toBe('application/json; charset=utf-8');
+
+    const erro = await handler(makeEvent({ metodoPagamento: 'boleto' }));
+    expect(erro.headers['Content-Type']).toBe('application/json; charset=utf-8');
   });
 });

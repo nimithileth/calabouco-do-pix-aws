@@ -95,6 +95,26 @@ async function retrieveContext(query) {
     return { sources, mode };
 }
 
+/**
+ * Monta a nota determinística de "mais barato" / "mais caro".
+ * `sorted` já vem ordenado de modo que o item extremo está em [0].
+ * Em caso de empate exato no preço extremo (comparado em centavos), TODOS os
+ * itens empatados entram na nota para o modelo citá-los juntos.
+ */
+function buildExtremeNote(superlativo, sorted) {
+    const cents = (p) => Math.round(p.effectivePrice * 100);
+    const extremo = cents(sorted[0]);
+    const empatados = sorted.filter((p) => cents(p) === extremo);
+    const preco = `R$ ${sorted[0].effectivePrice.toFixed(2).replace(".", ",")}`;
+    const link = (p) => `[${p.nome}](${STORE_URL}/produto.html?id=${p.id})`;
+
+    if (empatados.length === 1) {
+        const p = empatados[0];
+        return `PRODUTO MAIS ${superlativo} DO CATÁLOGO (REAL): "${p.nome}" — ${preco} — ${link(p)}`;
+    }
+    return `EMPATE: ${empatados.length} PRODUTOS MAIS ${superlativo}S DO CATÁLOGO, TODOS A ${preco} (REAL) — CITE TODOS: ${empatados.map((p) => `"${p.nome}" ${link(p)}`).join(" ; ")}`;
+}
+
 function detectPriceIntent(query, allProducts) {
     const withPrice = allProducts
         .map((p) => ({
@@ -103,22 +123,20 @@ function detectPriceIntent(query, allProducts) {
         }))
         .filter((p) => p.effectivePrice !== null);
 
-    if (PRICE_SORT_PATTERNS.cheapest.test(query)) {
+    if (PRICE_SORT_PATTERNS.cheapest.test(query) && withPrice.length > 0) {
         const sorted = [...withPrice].sort((a, b) => a.effectivePrice - b.effectivePrice);
-        const cheapest = sorted[0];
         return {
             intent: "cheapest",
             sortedProducts: sorted,
-            note: `PRODUTO MAIS BARATO DO CATÁLOGO (REAL): "${cheapest.nome}" — R$ ${cheapest.effectivePrice.toFixed(2).replace(".", ",")} — [${cheapest.nome}](${STORE_URL}/produto.html?id=${cheapest.id})`,
+            note: buildExtremeNote("BARATO", sorted),
         };
     }
-    if (PRICE_SORT_PATTERNS.expensive.test(query)) {
+    if (PRICE_SORT_PATTERNS.expensive.test(query) && withPrice.length > 0) {
         const sorted = [...withPrice].sort((a, b) => b.effectivePrice - a.effectivePrice);
-        const expensive = sorted[0];
         return {
             intent: "expensive",
             sortedProducts: sorted,
-            note: `PRODUTO MAIS CARO DO CATÁLOGO (REAL): "${expensive.nome}" — R$ ${expensive.effectivePrice.toFixed(2).replace(".", ",")} — [${expensive.nome}](${STORE_URL}/produto.html?id=${expensive.id})`,
+            note: buildExtremeNote("CARO", sorted),
         };
     }
     const underMatch = query.match(PRICE_SORT_PATTERNS.under);
@@ -222,16 +240,16 @@ export const handler = async (event) => {
     try {
         body = JSON.parse(event.body || "{}");
     } catch {
-        return { statusCode: 400, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: "JSON inválido." }) };
+        return { statusCode: 400, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify({ message: "JSON inválido." }) };
     }
 
     const { message, history = [] } = body;
 
     if (!message || typeof message !== "string" || message.trim().length === 0) {
-        return { statusCode: 400, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: "Campo 'message' é obrigatório." }) };
+        return { statusCode: 400, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify({ message: "Campo 'message' é obrigatório." }) };
     }
     if (message.length > 500) {
-        return { statusCode: 400, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: "Mensagem não pode ter mais de 500 caracteres." }) };
+        return { statusCode: 400, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify({ message: "Mensagem não pode ter mais de 500 caracteres." }) };
     }
 
     const sanitized = message.replace(/[\x00-\x1F\x7F]/g, "").trim();
@@ -314,7 +332,7 @@ export const handler = async (event) => {
 
     return {
         statusCode: 200,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json; charset=utf-8" },
         body: JSON.stringify({ mode, response: assistantText, sources: publicSources }),
     };
 };

@@ -28,13 +28,19 @@ function persistirCarrinhoAtivo() {
     localStorage.setItem('carrinhoCompras', JSON.stringify(carrinho));
 }
 
+// Total de unidades no carrinho (soma das quantidades, não o número de linhas)
+function contarUnidadesCarrinho() {
+    if (!Array.isArray(carrinho)) return 0;
+    return carrinho.reduce((acc, item) => acc + (Number(item.quantidade) || 1), 0);
+}
+
 function sincronizarMochilaCabecalho() {
     const logado = typeof obterUsuarioLogado === 'function' && Boolean(obterUsuarioLogado());
     const btnMochila = document.querySelector('.dungeon-header-cart-btn');
     if (!btnMochila) return;
 
     if (logado) {
-        const qtd = Array.isArray(carrinho) ? carrinho.length : 0;
+        const qtd = contarUnidadesCarrinho();
         btnMochila.href = 'carrinho.html';
         btnMochila.textContent = `Mochila (${qtd})`;
         btnMochila.onclick = null;
@@ -213,12 +219,20 @@ function adicionarDLCAoCarrinho(produtoId, dlcId) {
     const dlc = produto.dlcs.find(d => d.id === dlcId);
     if (!dlc) return;
 
-    carrinho.push({
-        id: `${produtoId}-${dlcId}`,
-        nome: `${produto.nome} — ${dlc.nome}`,
-        preco: dlc.preco,
-        tipo: 'dlc'
-    });
+    // Mesmo DLC já no carrinho: incrementa a quantidade em vez de duplicar a linha
+    const idDlc = `${produtoId}-${dlcId}`;
+    const existente = carrinho.find(i => i.tipo === 'dlc' && i.id === idDlc);
+    if (existente) {
+        existente.quantidade = (existente.quantidade || 1) + 1;
+    } else {
+        carrinho.push({
+            id: idDlc,
+            nome: `${produto.nome} — ${dlc.nome}`,
+            preco: dlc.preco,
+            tipo: 'dlc',
+            quantidade: 1
+        });
+    }
 
     persistirCarrinhoAtivo();
     atualizarCarrinhoHTML();
@@ -289,14 +303,23 @@ function adicionarAssinaturaAoCarrinho(produtoId) {
     const planoSelecionado = produto.planos.find(p => p.id === radioMarcado.value);
     if (!planoSelecionado) return;
 
-    carrinho.push({
-        id: produto.id,
-        nome: produto.nome,
-        planoLabel: planoSelecionado.label,
-        planoId: planoSelecionado.id,
-        preco: planoSelecionado.preco,
-        tipo: 'assinatura'
-    });
+    // Mesmo plano da mesma assinatura já no carrinho: incrementa em vez de duplicar a linha
+    const existente = carrinho.find(i =>
+        i.tipo === 'assinatura' && i.id === produto.id && i.planoId === planoSelecionado.id
+    );
+    if (existente) {
+        existente.quantidade = (existente.quantidade || 1) + 1;
+    } else {
+        carrinho.push({
+            id: produto.id,
+            nome: produto.nome,
+            planoLabel: planoSelecionado.label,
+            planoId: planoSelecionado.id,
+            preco: planoSelecionado.preco,
+            tipo: 'assinatura',
+            quantidade: 1
+        });
+    }
 
     persistirCarrinhoAtivo();
     atualizarCarrinhoHTML();
@@ -338,13 +361,17 @@ function atualizarCarrinhoHTML() {
 
     lista.innerHTML = '';
     let total = 0;
-    contador.innerText = carrinho.length;
+    contador.innerText = contarUnidadesCarrinho();
 
     if (carrinho.length === 0) {
         lista.innerHTML = '<li style="color: var(--text-muted);">Seu carrinho está vazio.</li>';
     } else {
         carrinho.forEach((item, index) => {
-            total += item.preco;
+            // Total considera a quantidade da linha (itens repetidos são agrupados em uma linha)
+            const qtd = item.quantidade || 1;
+            const subtotal = item.preco * qtd;
+            total += subtotal;
+            const qtdLabel = qtd > 1 ? ` (x${qtd})` : '';
 
             const subLabel = item.tipo === 'assinatura'
                 ? `<span style="color: var(--text-muted); font-size: 12px; display: block;">Plano ${item.planoLabel}</span>`
@@ -352,8 +379,8 @@ function atualizarCarrinhoHTML() {
 
             lista.innerHTML += `
                 <li>
-                    <span>${item.nome}${subLabel}</span>
-                    <span>R$ ${item.preco.toFixed(2).replace('.', ',')}</span>
+                    <span>${item.nome}${qtdLabel}${subLabel}</span>
+                    <span>R$ ${subtotal.toFixed(2).replace('.', ',')}</span>
                     <button class="btn-remover" onclick="removerDoCarrinho(${index})" aria-label="Remover ${item.nome} do carrinho">✕</button>
                 </li>
             `;

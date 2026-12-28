@@ -27,6 +27,9 @@ const MOCK_EMBEDDINGS = [
     { id: 14, nome: "Tyranny",        descricao: "CRPG vilão",  preco: 59.90,  imagem: "img.jpg", tags: ["crpg"],  embedding: [1, 0, 0] },
     { id: 3,  nome: "Baldur's Gate 3",descricao: "RPG D&D",     preco: 199.99, imagem: "img.jpg", tags: ["rpg"],   embedding: [0, 1, 0] },
     { id: 18, nome: "Elden Ring",     descricao: "Souls aberto", preco: 274.50, imagem: "img.jpg", tags: ["souls"], embedding: [0, 0, 1] },
+    // Empate exato no menor preço com Tyranny (R$ 59,90) — usado nos testes de desempate.
+    // Fica depois de Tyranny no array: a ordenação é estável, então Tyranny continua em [0].
+    { id: 7,  nome: "Divinity: Original Sin - Enhanced Edition", descricao: "CRPG tático", preco: 59.90, imagem: "img.jpg", tags: ["tatico"], embedding: [0.5, 0.5, 0] },
 ];
 
 jest.unstable_mockModule("node:fs", () => ({
@@ -448,5 +451,87 @@ describe("chatRag handler — validateResponse: nome inconsistente com ID do lin
         const { response } = JSON.parse(result.body);
         expect(response).toContain("Elden Ring");
         expect(response).not.toMatch(/reformule|não consegui/i);
+    });
+});
+
+// ─── Empate de preço na detecção determinística (mais barato / mais caro) ────
+// Mock: Tyranny (14) e Divinity (7) empatam em R$ 59,90 (menor preço);
+//       Elden Ring (18) é o único mais caro (R$ 274,50).
+
+describe("chatRag handler — empate de preço (detectPriceIntent)", () => {
+    beforeEach(() => mockBedrockSend.mockReset());
+
+    function systemPromptEnviado() {
+        const chatCall = mockBedrockSend.mock.calls.find((c) => {
+            const p = c[0]._params;
+            return p && p.body && JSON.parse(p.body).system;
+        });
+        expect(chatCall).toBeDefined();
+        return JSON.parse(chatCall[0]._params.body).system[0].text;
+    }
+
+    it('"mais barato" com empate exato → a nota determinística cita TODOS os itens empatados', async () => {
+        mockBedrockSend
+            .mockResolvedValueOnce(bedrockEmbed([0.5, 0.5, 0.0]))
+            .mockResolvedValueOnce(bedrockChat("ok"));
+
+        const result = await handler(makeEvent({ message: "Qual o jogo mais barato?" }));
+        expect(result.statusCode).toBe(200);
+
+        // A linha da nota é a única que contém "EMPATE" (o catálogo também lista os nomes,
+        // então a asserção precisa olhar só para essa linha).
+        const nota = systemPromptEnviado().split("\n").find((l) => l.includes("EMPATE"));
+        expect(nota).toBeDefined();
+        expect(nota).toContain("Tyranny");
+        expect(nota).toContain("Divinity: Original Sin - Enhanced Edition");
+        expect(nota).toContain("R$ 59,90");
+        expect(nota).toContain("produto.html?id=14");
+        expect(nota).toContain("produto.html?id=7");
+        // Produto mais caro não pode entrar na nota do mais barato
+        expect(nota).not.toContain("Elden Ring");
+        expect(nota).not.toContain("Baldur's Gate 3");
+    });
+
+    it('"mais barato" com empate → sources traz os dois empatados nas primeiras posições', async () => {
+        mockBedrockSend
+            .mockResolvedValueOnce(bedrockEmbed([0.5, 0.5, 0.0]))
+            .mockResolvedValueOnce(bedrockChat("ok"));
+
+        const result = await handler(makeEvent({ message: "Qual o jogo mais barato?" }));
+        const { sources } = JSON.parse(result.body);
+        const primeiros = sources.slice(0, 2).map((s) => s.id);
+        expect(primeiros).toEqual(expect.arrayContaining([14, 7]));
+        expect(sources[0].id).toBe(14); // ordenação estável: Tyranny vem antes no catálogo
+    });
+
+    it('"mais caro" sem empate → nota singular, sem a palavra EMPATE', async () => {
+        mockBedrockSend
+            .mockResolvedValueOnce(bedrockEmbed([0.0, 0.0, 0.99]))
+            .mockResolvedValueOnce(bedrockChat("ok"));
+
+        await handler(makeEvent({ message: "Qual o jogo mais caro?" }));
+
+        const systemText = systemPromptEnviado();
+        expect(systemText).not.toContain("EMPATE");
+        expect(systemText).toContain('PRODUTO MAIS CARO DO CATÁLOGO (REAL): "Elden Ring"');
+    });
+});
+
+// ─── Content-Type com charset ────────────────────────────────────────────────
+
+describe("chatRag handler — Content-Type com charset=utf-8", () => {
+    beforeEach(() => mockBedrockSend.mockReset());
+
+    it("resposta 200 e resposta 400 usam application/json; charset=utf-8", async () => {
+        mockBedrockSend
+            .mockResolvedValueOnce(bedrockEmbed([1, 0, 0]))
+            .mockResolvedValueOnce(bedrockChat("ok"));
+        const ok = await handler(makeEvent());
+        expect(ok.statusCode).toBe(200);
+        expect(ok.headers["Content-Type"]).toBe("application/json; charset=utf-8");
+
+        const erro = await handler({ body: JSON.stringify({}) });
+        expect(erro.statusCode).toBe(400);
+        expect(erro.headers["Content-Type"]).toBe("application/json; charset=utf-8");
     });
 });

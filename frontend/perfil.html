@@ -111,9 +111,16 @@
         </div>
     </main>
 
+    <script src="auth.js"></script>
     <script src="dungeon-extras.js"></script>
     <script>
         (async function () {
+            // Sem sessão válida (ausente, expirada ou malformada): vai para o login e volta aqui depois
+            if (!obterUsuarioLogado()) {
+                window.location.href = 'login.html?redirect=perfil.html';
+                return;
+            }
+
             const AVATARES_RPG = [
                 {
                     id: 'cavaleiro',

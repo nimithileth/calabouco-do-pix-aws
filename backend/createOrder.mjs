@@ -17,7 +17,7 @@ export const handler = async (event) => {
         if (!itens || itens.length === 0) {
             return {
                 statusCode: 400,
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json; charset=utf-8" },
                 body: JSON.stringify({ message: "O carrinho está vazio." }),
             };
         }
@@ -26,8 +26,18 @@ export const handler = async (event) => {
         if (itens.length > 50) {
             return {
                 statusCode: 400,
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json; charset=utf-8" },
                 body: JSON.stringify({ message: "O carrinho não pode ter mais de 50 itens." }),
+            };
+        }
+
+        // Aceita apenas os métodos suportados. Qualquer outro valor (inclusive tipos
+        // não-string) era tratado silenciosamente como cartão sem desconto.
+        if (metodoPagamento !== "cartao" && metodoPagamento !== "pix") {
+            return {
+                statusCode: 400,
+                headers: { "Content-Type": "application/json; charset=utf-8" },
+                body: JSON.stringify({ message: "Método de pagamento inválido." }),
             };
         }
 
@@ -35,7 +45,7 @@ export const handler = async (event) => {
         if (codigoCupom) {
             return {
                 statusCode: 400,
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json; charset=utf-8" },
                 body: JSON.stringify({ message: "Cupons ainda não disponíveis." }),
             };
         }
@@ -53,7 +63,7 @@ export const handler = async (event) => {
             if (!produto) {
                 return {
                     statusCode: 400,
-                    headers: { "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json; charset=utf-8" },
                     body: JSON.stringify({ message: `Produto ${item.id} não encontrado no catálogo.` }),
                 };
             }
@@ -123,7 +133,7 @@ export const handler = async (event) => {
 
         return {
             statusCode: 202,
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json; charset=utf-8" },
             body: JSON.stringify({
                 message: "Pedido recebido e enviado para processamento.",
                 orderId,
@@ -134,7 +144,7 @@ export const handler = async (event) => {
         console.error("Erro ao criar pedido:", error);
         return {
             statusCode: 500,
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json; charset=utf-8" },
             body: JSON.stringify({ message: "Erro ao registrar o pedido." }),
         };
     }

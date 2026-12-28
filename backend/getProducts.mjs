@@ -17,14 +17,14 @@ export const handler = async () => {
 
         return {
             statusCode: 200,
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json; charset=utf-8" },
             body: JSON.stringify(produtosOrdenados),
         };
     } catch (error) {
         console.error("Erro ao buscar produtos:", error);
         return {
             statusCode: 500,
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json; charset=utf-8" },
             body: JSON.stringify({ message: "Erro interno ao carregar o grimório de jogos." }),
         };
     }

@@ -87,7 +87,7 @@ export const handler = async (event) => {
     if (query.length < 2 || query.length > 200) {
         return {
             statusCode: 400,
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json; charset=utf-8" },
             body: JSON.stringify({ message: "Parâmetro 'q' deve ter entre 2 e 200 caracteres." }),
         };
     }
@@ -125,7 +125,7 @@ export const handler = async (event) => {
 
     return {
         statusCode: 200,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json; charset=utf-8" },
         body: JSON.stringify({ mode, query: sanitizedQuery, results }),
     };
 };

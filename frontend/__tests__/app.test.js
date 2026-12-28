@@ -504,3 +504,151 @@ describe('renderMarkdownSafe — conversão de Markdown para HTML', () => {
     expect(out).toContain('&quot;');
   });
 });
+
+// ─── app.js real: carrinho com quantidade ────────────────────────────────────
+//
+// Carrega o app.js de produção em jsdom (via new Function) com um
+// obterUsuarioLogado injetado. Obs.: jsdom não implementa `innerText`; o app.js
+// grava nele como propriedade comum, então os testes leem `.innerText` de volta.
+
+function carregarAppReal() {
+  document.body.innerHTML = `
+    <ul id="lista-carrinho"></ul>
+    <span id="total-carrinho"></span>
+    <span id="cart-count"></span>
+    <aside id="carrinho-lateral"></aside>
+    <div id="overlay"></div>`;
+  localStorage.clear();
+
+  const src = readFileSync(join(FRONTEND_DIR, 'app.js'), 'utf-8');
+  const factory = new Function('obterUsuarioLogado', `${src}
+    return {
+      get carrinho() { return carrinho; },
+      setProdutos(p) { produtosGlobais = p; },
+      adicionarAoCarrinho,
+      adicionarDLCAoCarrinho,
+      adicionarAssinaturaAoCarrinho,
+    };`);
+  return factory(() => ({ token: 't', email: 'u@test.com' }));
+}
+
+const textoLista = () => document.getElementById('lista-carrinho').textContent;
+const totalTexto = () => document.getElementById('total-carrinho').innerText;
+const contadorTexto = () => String(document.getElementById('cart-count').innerText);
+
+describe('app.js — carrinho considera quantidade (total, rótulo e contador)', () => {
+  it('mesmo jogo adicionado 2x → uma linha, "(x2)", total = preço × 2 e contador = 2', () => {
+    const app = carregarAppReal();
+    app.setProdutos([{ id: 1, nome: 'Elden Ring', preco: 100, tipo: 'jogo' }]);
+
+    app.adicionarAoCarrinho(1);
+    app.adicionarAoCarrinho(1);
+
+    expect(app.carrinho).toHaveLength(1);
+    expect(app.carrinho[0].quantidade).toBe(2);
+    expect(textoLista()).toContain('Elden Ring (x2)');
+    expect(textoLista()).toContain('R$ 200,00');
+    expect(totalTexto()).toBe('R$ 200,00');
+    expect(contadorTexto()).toBe('2');
+  });
+
+  it('quantidade 1 → sem rótulo "(x…)" e subtotal igual ao preço', () => {
+    const app = carregarAppReal();
+    app.setProdutos([{ id: 1, nome: 'Elden Ring', preco: 100, tipo: 'jogo' }]);
+
+    app.adicionarAoCarrinho(1);
+
+    expect(textoLista()).not.toMatch(/\(x\d+\)/);
+    expect(totalTexto()).toBe('R$ 100,00');
+    expect(contadorTexto()).toBe('1');
+  });
+
+  it('jogos diferentes continuam em linhas separadas e somam no total', () => {
+    const app = carregarAppReal();
+    app.setProdutos([
+      { id: 1, nome: 'Elden Ring', preco: 100, tipo: 'jogo' },
+      { id: 2, nome: 'Tyranny', preco: 50, tipo: 'jogo' },
+    ]);
+
+    app.adicionarAoCarrinho(1);
+    app.adicionarAoCarrinho(2);
+    app.adicionarAoCarrinho(2);
+
+    expect(app.carrinho).toHaveLength(2);
+    expect(totalTexto()).toBe('R$ 200,00'); // 100 + 50×2
+    expect(contadorTexto()).toBe('3');
+  });
+
+  it('mesmo DLC adicionado 2x → incrementa a quantidade em vez de duplicar a linha', () => {
+    const app = carregarAppReal();
+    app.setProdutos([{
+      id: 1, nome: 'Baldur\'s Gate 3', preco: 100, tipo: 'jogo',
+      dlcs: [{ id: 'd1', nome: 'DLC Um', preco: 20 }],
+    }]);
+
+    app.adicionarDLCAoCarrinho(1, 'd1');
+    app.adicionarDLCAoCarrinho(1, 'd1');
+
+    expect(app.carrinho).toHaveLength(1);
+    expect(app.carrinho[0].tipo).toBe('dlc');
+    expect(app.carrinho[0].quantidade).toBe(2);
+    expect(totalTexto()).toBe('R$ 40,00');
+  });
+
+  it('mesmo plano de assinatura 2x → incrementa; plano diferente → nova linha', () => {
+    const app = carregarAppReal();
+    app.setProdutos([{
+      id: 5, nome: 'World of Warcraft', tipo: 'assinatura',
+      planos: [
+        { id: 'p1', label: 'Mensal', preco: 50 },
+        { id: 'p2', label: 'Trimestral', preco: 120 },
+      ],
+    }]);
+    document.body.insertAdjacentHTML('beforeend', `
+      <input type="radio" name="plano-wow" id="plano-p1" value="p1" checked>
+      <input type="radio" name="plano-wow" id="plano-p2" value="p2">`);
+
+    app.adicionarAssinaturaAoCarrinho(5);
+    app.adicionarAssinaturaAoCarrinho(5);
+
+    expect(app.carrinho).toHaveLength(1);
+    expect(app.carrinho[0].quantidade).toBe(2);
+    expect(totalTexto()).toBe('R$ 100,00');
+
+    document.getElementById('plano-p2').checked = true;
+    app.adicionarAssinaturaAoCarrinho(5);
+
+    expect(app.carrinho).toHaveLength(2);
+    expect(totalTexto()).toBe('R$ 220,00'); // 50×2 + 120
+  });
+});
+
+// ─── perfil.html e checkout.html (guardas estáticas) ─────────────────────────
+
+describe('perfil.html — exige sessão válida', () => {
+  const html = readFileSync(join(FRONTEND_DIR, 'perfil.html'), 'utf-8');
+
+  it('carrega auth.js antes de dungeon-extras.js (senão obterUsuarioLogado não existe)', () => {
+    const iAuth = html.indexOf('<script src="auth.js"></script>');
+    const iExtras = html.indexOf('<script src="dungeon-extras.js"></script>');
+    expect(iAuth).toBeGreaterThan(-1);
+    expect(iExtras).toBeGreaterThan(-1);
+    expect(iAuth).toBeLessThan(iExtras);
+  });
+
+  it('redireciona para login.html?redirect=perfil.html antes de montar a ficha', () => {
+    expect(html).toContain("login.html?redirect=perfil.html");
+    expect(html.indexOf('if (!obterUsuarioLogado())'))
+      .toBeLessThan(html.indexOf('const AVATARES_RPG'));
+  });
+});
+
+describe('checkout.html — agrupamento preserva a quantidade do carrinho', () => {
+  const html = readFileSync(join(FRONTEND_DIR, 'checkout.html'), 'utf-8');
+
+  it('soma item.quantidade ao agrupar (não reinicia para 1)', () => {
+    expect(html).toContain('existente.quantidade += qtdItem');
+    expect(html).toContain('quantidade: qtdItem');
+    expect(html).not.toContain('quantidade: 1, _chave');
+  });
+});

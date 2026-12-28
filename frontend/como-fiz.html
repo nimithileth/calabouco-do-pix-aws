@@ -158,7 +158,7 @@
             <p style="margin-top: 10px;">
                 Toda a infraestrutura é definida como código em
                 <strong>AWS CDK TypeScript</strong> — nenhum recurso criado manualmente no console.
-                231 testes automatizados (infra + backend + frontend) garantem que nada quebra a cada push.
+                251 testes automatizados (infra + backend + frontend) garantem que nada quebra a cada push.
             </p>
             <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
                 <span class="cmf-tag">Node.js 22</span>
@@ -166,7 +166,7 @@
                 <span class="cmf-tag">TypeScript</span>
                 <span class="cmf-tag">Amazon Bedrock</span>
                 <span class="cmf-tag">GitHub Actions</span>
-                <span class="cmf-tag">Jest 231 testes</span>
+                <span class="cmf-tag">Jest 251 testes</span>
             </div>
         </div>
 
@@ -471,7 +471,7 @@ Lambda chatRag
         <div class="cmf-section">
             <h2>Testes automatizados e documentação</h2>
             <p>
-                O projeto tem <strong>231 testes</strong> distribuídos em três suites
+                O projeto tem <strong>251 testes</strong> distribuídos em três suites
                 independentes, todos rodando no GitHub Actions a cada push ou pull
                 request para <code>main</code>:
             </p>
@@ -485,7 +485,7 @@ Lambda chatRag
                     ResponseHeadersPolicy, alarmes, budget e Outputs.
                 </li>
                 <li>
-                    <strong>Backend (94 testes):</strong> testes unitários com mocks do
+                    <strong>Backend (106 testes):</strong> testes unitários com mocks do
                     AWS SDK para todas as 7 Lambdas — incluindo sanitização de quantidade
                     (negativa, zero, muito alta) e limite de 50 itens em createOrder;
                     batch com múltiplos records em processOrder; mismatch id/nome na
@@ -494,7 +494,7 @@ Lambda chatRag
                     getOrders.
                 </li>
                 <li>
-                    <strong>Frontend (76 testes):</strong> lógica de auth (incluindo JWT
+                    <strong>Frontend (84 testes):</strong> lógica de auth (incluindo JWT
                     expirado), carrinho com incremento de quantidade,
                     <code>renderMarkdownSafe</code> (negrito, itálico, links Markdown com
                     <code>rel="noopener noreferrer"</code>, URL solta → "Ver página do
