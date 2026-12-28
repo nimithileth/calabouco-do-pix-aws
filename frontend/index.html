@@ -494,7 +494,7 @@
             <!-- Mensagens -->
             <div id="chat-messages" style="flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px;min-height:200px;max-height:300px;">
                 <div class="chat-msg assistant" style="background:#2a1f0e;border-radius:12px 12px 12px 4px;padding:10px 14px;color:#e0d3b8;font-size:13px;line-height:1.5;">
-                    Saudações, aventureiro! Sou o Oráculo do Calabouço. Posso recomendar jogos, falar de preços e ajudarte a encontrar a próxima relíquia do catálogo. 🗡️
+                    Saudações, aventureiro! Sou o Oráculo do Calabouço. Posso recomendar jogos, falar de preços e ajudar-te a encontrar a próxima relíquia do catálogo. 🗡️
                 </div>
             </div>
 
@@ -603,27 +603,76 @@
         const div = document.createElement('div');
         div.className = `chat-msg ${role}`;
         const isUser = role === 'user';
-        div.style.cssText = `background:${isUser ? '#1e3a5f' : '#2a1f0e'};border-radius:${isUser ? '12px 12px 4px 12px' : '12px 12px 12px 4px'};padding:10px 14px;color:${isUser ? '#cce5ff' : '#e0d3b8'};font-size:13px;line-height:1.5;align-self:${isUser ? 'flex-end' : 'flex-start'};max-width:85%;word-break:break-word;`;
-        // Renderização segura: textContent evita XSS
-        div.textContent = text;
+        div.style.cssText = `background:${isUser ? '#1e3a5f' : '#2a1f0e'};border-radius:${isUser ? '12px 12px 4px 12px' : '12px 12px 12px 4px'};padding:10px 14px;color:${isUser ? '#cce5ff' : '#e0d3b8'};font-size:13px;line-height:1.6;align-self:${isUser ? 'flex-end' : 'flex-start'};max-width:85%;word-break:break-word;`;
+        if (isUser) {
+            // Mensagens do utilizador: texto simples (sem Markdown)
+            div.textContent = text;
+        } else {
+            // Respostas do assistente: renderiza Markdown de forma segura
+            div.innerHTML = renderMarkdownSafe(text);
+        }
         container.appendChild(div);
         container.scrollTop = container.scrollHeight;
     }
 
+    /**
+     * Renderiza Markdown básico de forma segura (sem XSS).
+     * Ordem: escapa HTML primeiro, depois aplica transformações Markdown.
+     * Suporte: negrito, itálico, títulos H3/H2, listas, quebras de linha, links.
+     */
+    function renderMarkdownSafe(text) {
+        // 1. Escapa HTML para prevenir XSS
+        const escaped = text
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+
+        return escaped
+            // Títulos H3 e H2 (### e ##)
+            .replace(/^###\s+(.+)$/gm, '<strong style="display:block;margin-top:8px;color:#c8a84b;">$1</strong>')
+            .replace(/^##\s+(.+)$/gm, '<strong style="display:block;margin-top:8px;font-size:14px;color:#c8a84b;">$1</strong>')
+            // Negrito **texto** e __texto__
+            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+            .replace(/__(.+?)__/g, '<strong>$1</strong>')
+            // Itálico *texto* e _texto_ (sem colidir com negrito)
+            .replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '<em>$1</em>')
+            .replace(/(?<!_)_(?!_)(.+?)(?<!_)_(?!_)/g, '<em>$1</em>')
+            // Links Markdown [texto](url) — abre em nova aba
+            .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,
+                '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#c8a84b;text-decoration:underline;">$1</a>')
+            // Itens de lista com hífen ou asterisco no início da linha
+            .replace(/^[\-\*]\s+(.+)$/gm, '<span style="display:block;padding-left:12px;">• $1</span>')
+            // Quebras de linha duplas → parágrafo
+            .replace(/\n{2,}/g, '</p><p style="margin:6px 0;">')
+            // Quebras de linha simples
+            .replace(/\n/g, '<br>')
+            // Envolve em parágrafo
+            .replace(/^/, '<p style="margin:0;">')
+            .replace(/$/, '</p>');
+    }
+
     function appendSources(sources) {
+        // Só exibe cards se houver fontes reais (backend já filtra por threshold)
         if (!sources || sources.length === 0) return;
         const container = document.getElementById('chat-messages');
         const wrap = document.createElement('div');
-        wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;';
+        wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;';
         sources.forEach(s => {
             const a = document.createElement('a');
             a.href = s.url || `produto.html?id=${s.id}`;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
             a.textContent = s.nome;
             a.style.cssText = 'background:#1a1a2e;border:1px solid #c8a84b55;color:#c8a84b;border-radius:20px;padding:3px 10px;font-size:11px;text-decoration:none;';
             wrap.appendChild(a);
         });
-        container.appendChild(wrap);
-        container.scrollTop = container.scrollHeight;
+        // Só adiciona ao DOM se pelo menos um card foi criado
+        if (wrap.children.length > 0) {
+            container.appendChild(wrap);
+            container.scrollTop = container.scrollHeight;
+        }
     }
 
     async function sendChatMessage() {

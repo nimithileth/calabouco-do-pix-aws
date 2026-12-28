@@ -363,6 +363,29 @@ describe('IA — identidade visual e widget de chat (Desafio 2)', () => {
     expect(content).toContain('sendChatMessage');
   });
 
+  it('saudação inicial usa "ajudar-te" (corrigida, sem "ajudarte")', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).not.toContain('ajudarte');
+    expect(content).toContain('ajudar-te');
+  });
+
+  it('index.html tem renderMarkdownSafe (renderização segura de Markdown)', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).toContain('renderMarkdownSafe');
+  });
+
+  it('renderMarkdownSafe escapa HTML antes de processar Markdown (anti-XSS)', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    // Deve conter escape de < e > antes das substituições de Markdown
+    expect(content).toContain('&lt;');
+    expect(content).toContain('&gt;');
+  });
+
+  it('links Markdown renderizados com target="_blank" rel="noopener noreferrer"', () => {
+    const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
+    expect(content).toContain('rel="noopener noreferrer"');
+  });
+
   it('index.html referencia logo-sem-fundo.png no header', () => {
     const content = readFileSync(join(FRONTEND_DIR, 'index.html'), 'utf-8');
     expect(content).toContain('logo-sem-fundo.png');
