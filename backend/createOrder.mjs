@@ -6,15 +6,113 @@ import crypto from "node:crypto";
 const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const ebClient = new EventBridgeClient({});
 
+// Id composto de DLC no carrinho: "<produtoId>-<dlcId>". O dlcId pode conter hífens
+// (ex.: "3-bg3-deluxe"), então só o PRIMEIRO hífen separa o produto pai da DLC.
+const ID_DLC_COMPOSTO = /^(\d+)-(.+)$/;
+
+const respostaErro400 = (message) => ({
+    statusCode: 400,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+    body: JSON.stringify({ message }),
+});
+
+/**
+ * Classifica um item do carrinho e extrai as referências ao catálogo.
+ * Só descobre O QUE o cliente quer comprar (jogo, DLC ou plano de assinatura):
+ * preço, nome e rótulo do plano vêm sempre do catálogo, nunca do payload.
+ *
+ * Formatos aceitos:
+ *  - jogo:       { id: 3 }
+ *  - DLC:        { id: "3-bg3-deluxe" } ou { produtoId: 3, dlcId: "bg3-deluxe" }
+ *  - assinatura: { id: 19, planoId: "wow-1m" }
+ *
+ * Retorna null para item que não seja um objeto.
+ */
+function interpretarItem(item) {
+    if (!item || typeof item !== "object") return null;
+
+    const composto = ID_DLC_COMPOSTO.exec(String(item.id ?? ""));
+
+    if (item.dlcId != null || composto) {
+        return {
+            tipo: "dlc",
+            produtoId: Number(item.produtoId ?? (composto ? composto[1] : item.id)),
+            dlcId: String(item.dlcId ?? composto[2]),
+        };
+    }
+
+    if (item.planoId != null) {
+        return {
+            tipo: "assinatura",
+            produtoId: Number(item.produtoId ?? item.id),
+            planoId: String(item.planoId),
+        };
+    }
+
+    return { tipo: "jogo", produtoId: Number(item.id) };
+}
+
+/**
+ * Resolve preço e dados da linha do pedido a partir do produto do catálogo.
+ * Retorna { erro } quando a DLC/plano não existe nesse produto, ou
+ * { linha, precoUnitario } com os campos que serão gravados no pedido.
+ */
+function precificarItem(produto, ref) {
+    if (ref.tipo === "dlc") {
+        const dlc = Array.isArray(produto.dlcs) ? produto.dlcs.find((d) => d.id === ref.dlcId) : undefined;
+        if (!dlc) {
+            return { erro: `DLC "${ref.dlcId.slice(0, 60)}" não encontrada no produto ${produto.id}.` };
+        }
+        return {
+            precoUnitario: dlc.preco,
+            linha: {
+                id: `${produto.id}-${dlc.id}`,
+                produtoId: produto.id,
+                dlcId: dlc.id,
+                nome: `${produto.nome} — ${dlc.nome}`,
+                tipo: "dlc",
+                planoLabel: null,
+            },
+        };
+    }
+
+    if (ref.tipo === "assinatura") {
+        const plano = Array.isArray(produto.planos) ? produto.planos.find((p) => p.id === ref.planoId) : undefined;
+        if (!plano) {
+            return { erro: `Plano "${ref.planoId.slice(0, 60)}" não encontrado no produto ${produto.id}.` };
+        }
+        return {
+            precoUnitario: plano.preco,
+            linha: {
+                id: produto.id,
+                nome: produto.nome,
+                tipo: "assinatura",
+                planoId: plano.id,
+                planoLabel: plano.label,
+            },
+        };
+    }
+
+    // Jogo comum. Assinatura não tem preço próprio (só planos[]): exige escolher um plano.
+    if (produto.tipo === "assinatura") {
+        return { erro: `${produto.nome} é uma assinatura: informe o planoId.` };
+    }
+    return {
+        precoUnitario: produto.preco,
+        linha: { id: produto.id, nome: produto.nome, tipo: "jogo", planoLabel: null },
+    };
+}
+
 export const handler = async (event) => {
     try {
         const body = JSON.parse(event.body || "{}");
 
-        // RF-03: aceita apenas itens com id+quantidade, metodoPagamento e codigoCupom.
+        // RF-03: aceita apenas itens com id+quantidade, metodoPagamento e codigoCupom
+        // (DLC e assinatura também enviam dlcId/produtoId ou planoId para localizar o item).
         // Preço, desconto e total enviados pelo cliente são completamente ignorados.
         const { itens, metodoPagamento = "cartao", codigoCupom } = body;
 
-        if (!itens || itens.length === 0) {
+        if (!Array.isArray(itens) || itens.length === 0) {
             return {
                 statusCode: 400,
                 headers: { "Content-Type": "application/json; charset=utf-8" },
@@ -55,34 +153,39 @@ export const handler = async (event) => {
         const itensComPreco = [];
 
         for (const item of itens) {
+            const ref = interpretarItem(item);
+
+            // Id inválido (NaN, 0, negativo, não inteiro) nunca chega ao DynamoDB
+            if (!ref || !Number.isInteger(ref.produtoId) || ref.produtoId <= 0) {
+                return respostaErro400("Item inválido no carrinho.");
+            }
+
+            // Para DLC e assinatura, busca o produto PAI e localiza a DLC/plano dentro dele
             const { Item: produto } = await docClient.send(new GetCommand({
                 TableName: process.env.PRODUCTS_TABLE,
-                Key: { id: Number(item.id) },
+                Key: { id: ref.produtoId },
             }));
 
             if (!produto) {
-                return {
-                    statusCode: 400,
-                    headers: { "Content-Type": "application/json; charset=utf-8" },
-                    body: JSON.stringify({ message: `Produto ${item.id} não encontrado no catálogo.` }),
-                };
+                return respostaErro400(`Produto ${ref.produtoId} não encontrado no catálogo.`);
+            }
+
+            const { erro, linha, precoUnitario } = precificarItem(produto, ref);
+            if (erro) {
+                return respostaErro400(erro);
+            }
+
+            // Dado corrompido no catálogo não é erro do cliente: cai no catch (500)
+            if (!Number.isFinite(precoUnitario) || precoUnitario < 0) {
+                throw new Error(`Preço inválido no catálogo para o produto ${produto.id}.`);
             }
 
             // Sanitiza quantidade: rejeita valores inválidos, negativos, zero ou absurdos.
             // Resultado sempre inteiro entre 1 e 99.
             const quantidade = Math.max(1, Math.min(99, Math.floor(Number(item.quantidade) || 1)));
-            const precoUnitario = produto.preco;
-            const subtotal = precoUnitario * quantidade;
-            totalBruto += subtotal;
+            totalBruto += precoUnitario * quantidade;
 
-            itensComPreco.push({
-                id: produto.id,
-                nome: produto.nome,
-                quantidade,
-                precoUnitario,
-                tipo: item.tipo || "jogo",
-                planoLabel: item.planoLabel || null,
-            });
+            itensComPreco.push({ ...linha, quantidade, precoUnitario });
         }
 
         totalBruto = Number(totalBruto.toFixed(2));

@@ -227,6 +227,8 @@ function adicionarDLCAoCarrinho(produtoId, dlcId) {
     } else {
         carrinho.push({
             id: idDlc,
+            produtoId,
+            dlcId,
             nome: `${produto.nome} — ${dlc.nome}`,
             preco: dlc.preco,
             tipo: 'dlc',

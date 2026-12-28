@@ -223,6 +223,28 @@
             });
         }
 
+        // Monta o item enviado ao POST /orders SEM descartar o que o backend precisa para
+        // precificar: dlcId + produtoId (DLC) ou planoId (assinatura). Preço nunca é enviado.
+        // Carrinhos antigos no localStorage só têm o id composto "<produtoId>-<dlcId>";
+        // nesse caso os campos são derivados dele (só o PRIMEIRO hífen separa os dois).
+        function montarItemPedido(i) {
+            const item = {
+                id: i.id,
+                quantidade: i.quantidade,
+                tipo: i.tipo || 'jogo',
+                planoLabel: i.planoLabel || null,
+            };
+            if (i.tipo === 'dlc') {
+                const m = /^(\d+)-(.+)$/.exec(String(i.id));
+                item.produtoId = i.produtoId ?? (m ? Number(m[1]) : undefined);
+                item.dlcId = i.dlcId ?? (m ? m[2] : undefined);
+            }
+            if (i.tipo === 'assinatura') {
+                item.planoId = i.planoId;
+            }
+            return item;
+        }
+
         async function finalizarCompra(event) {
             event.preventDefault();
 
@@ -248,15 +270,10 @@
                         'Content-Type': 'application/json',
                         'Authorization': `Bearer ${user.token}`,
                     },
-                    // RF-03: envia apenas itens com id+quantidade e metodoPagamento.
-                    // Preço, desconto e total são calculados exclusivamente no servidor.
+                    // RF-03: envia apenas itens com id+quantidade (+ dlcId/produtoId ou planoId)
+                    // e metodoPagamento. Preço, desconto e total são calculados no servidor.
                     body: JSON.stringify({
-                        itens: itensAgrupadosGlobais.map(i => ({
-                            id: i.id,
-                            quantidade: i.quantidade,
-                            tipo: i.tipo || 'jogo',
-                            planoLabel: i.planoLabel || null,
-                        })),
+                        itens: itensAgrupadosGlobais.map(montarItemPedido),
                         metodoPagamento: metodoPix ? 'pix' : 'cartao',
                     }),
                 });

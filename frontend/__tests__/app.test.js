@@ -652,3 +652,81 @@ describe('checkout.html — agrupamento preserva a quantidade do carrinho', () =
     expect(html).not.toContain('quantidade: 1, _chave');
   });
 });
+
+// ─── DLC e assinatura: o payload do checkout preserva as referências ─────────
+
+describe('app.js — item de DLC no carrinho guarda produtoId e dlcId', () => {
+  it('adicionarDLCAoCarrinho grava produtoId (número) e dlcId (string, pode ter hífen)', () => {
+    const app = carregarAppReal();
+    app.setProdutos([{
+      id: 3, nome: "Baldur's Gate 3", preco: 100, tipo: 'jogo',
+      dlcs: [{ id: 'bg3-deluxe', nome: 'Digital Deluxe', preco: 20 }],
+    }]);
+
+    app.adicionarDLCAoCarrinho(3, 'bg3-deluxe');
+
+    expect(app.carrinho[0]).toMatchObject({
+      id: '3-bg3-deluxe',
+      produtoId: 3,
+      dlcId: 'bg3-deluxe',
+      tipo: 'dlc',
+    });
+  });
+});
+
+describe('checkout.html — montarItemPedido (payload do POST /orders)', () => {
+  const html = readFileSync(join(FRONTEND_DIR, 'checkout.html'), 'utf-8');
+  let montar;
+
+  beforeAll(() => {
+    const m = html.match(/function montarItemPedido\(i\) \{[\s\S]*?\n        \}/);
+    if (!m) throw new Error('montarItemPedido não encontrada em checkout.html');
+    const ctx = {};
+    vm.createContext(ctx);
+    vm.runInContext(m[0], ctx);
+    // JSON.parse(JSON.stringify()) = exatamente o que vai pela rede (e normaliza o realm do vm)
+    montar = (i) => JSON.parse(JSON.stringify(ctx.montarItemPedido(i)));
+  });
+
+  it('DLC: preserva id, quantidade, produtoId e dlcId', () => {
+    const out = montar({ id: '3-bg3-deluxe', produtoId: 3, dlcId: 'bg3-deluxe', tipo: 'dlc', quantidade: 2, preco: 97.45 });
+    expect(out).toMatchObject({ id: '3-bg3-deluxe', produtoId: 3, dlcId: 'bg3-deluxe', quantidade: 2, tipo: 'dlc' });
+  });
+
+  it('DLC de carrinho antigo (só id composto): deriva produtoId e dlcId cortando no PRIMEIRO hífen', () => {
+    const out = montar({ id: '3-bg3-deluxe', tipo: 'dlc', quantidade: 1 });
+    expect(out.produtoId).toBe(3);
+    expect(out.dlcId).toBe('bg3-deluxe'); // o dlcId contém hífen e não pode ser cortado
+  });
+
+  it('assinatura: preserva planoId', () => {
+    const out = montar({ id: 19, tipo: 'assinatura', planoId: 'wow-3m', planoLabel: '3 meses', quantidade: 1 });
+    expect(out).toMatchObject({ id: 19, planoId: 'wow-3m', tipo: 'assinatura', quantidade: 1 });
+    expect(out.dlcId).toBeUndefined();
+  });
+
+  it('jogo comum: só id/quantidade/tipo, sem planoId nem dlcId', () => {
+    const out = montar({ id: 3, quantidade: 1, preco: 199.99, nome: "Baldur's Gate 3" });
+    expect(out).toMatchObject({ id: 3, quantidade: 1, tipo: 'jogo' });
+    expect(out.planoId).toBeUndefined();
+    expect(out.dlcId).toBeUndefined();
+    expect(out.produtoId).toBeUndefined();
+  });
+
+  it('nunca envia preço nem nome (o servidor precifica)', () => {
+    const itens = [
+      montar({ id: 3, quantidade: 1, preco: 1 }),
+      montar({ id: '3-bg3-deluxe', tipo: 'dlc', quantidade: 1, preco: 1 }),
+      montar({ id: 19, tipo: 'assinatura', planoId: 'wow-1m', quantidade: 1, preco: 1 }),
+    ];
+    itens.forEach((it) => {
+      expect(it).not.toHaveProperty('preco');
+      expect(it).not.toHaveProperty('precoUnitario');
+      expect(it).not.toHaveProperty('nome');
+    });
+  });
+
+  it('finalizarCompra monta os itens com montarItemPedido (não descarta campos no payload)', () => {
+    expect(html).toContain('itensAgrupadosGlobais.map(montarItemPedido)');
+  });
+});

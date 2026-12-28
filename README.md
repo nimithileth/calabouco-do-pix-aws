@@ -93,6 +93,7 @@ environment: {
 - **Limite de itens:** o array `itens` é rejeitado com HTTP 400 se tiver mais de 50 entradas, antes de qualquer chamada ao DynamoDB.
 - **Sanitização de `quantidade`:** `Math.max(1, Math.min(99, Math.floor(Number(item.quantidade) || 1)))` — sem negativos, zero, NaN ou valores absurdos.
 - **Método de pagamento:** só `"cartao"` ou `"pix"` (omitido assume `"cartao"`); qualquer outro valor retorna HTTP 400 `Método de pagamento inválido.`.
+- **DLCs e assinaturas:** o preço sempre vem do catálogo. DLC: `{ id: "3-bg3-deluxe" }` ou `{ produtoId, dlcId }`; só o primeiro hífen separa produto e DLC, porque o `dlcId` pode ter hífens. O servidor busca o produto pai e procura a DLC em `dlcs[]`. Assinatura: `{ id, planoId }`, com o plano procurado em `planos[]`; nome, preço e rótulo do plano vêm do catálogo. DLC ou plano inexistente retorna HTTP 400, e assinatura sem `planoId` também (o produto não tem preço próprio). Ids inválidos (`NaN`, zero, negativo, decimal) retornam 400 sem consultar o DynamoDB.
 
 ### Expiração de JWT no frontend
 
@@ -223,7 +224,7 @@ calabouco-do-pix-aws/
 │   └── __tests__/
 │       ├── autoConfirmUser.test.mjs  # 6 testes (inclui env var desabilitada)
 │       ├── chatRag.test.mjs          # 32 testes (inclui mismatch id/nome e empate de preço)
-│       ├── createOrder.test.mjs      # 25 testes (inclui quantidade, limite 50 e metodoPagamento)
+│       ├── createOrder.test.mjs      # 50 testes (inclui quantidade, limite 50, metodoPagamento, DLC e assinatura)
 │       ├── getOrders.test.mjs
 │       ├── getProducts.test.mjs
 │       ├── processOrder.test.mjs     # 11 testes (inclui batch multi-record)
@@ -296,7 +297,7 @@ node seed.mjs
 
 ## 🧪 Testes automatizados
 
-251 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
+283 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
 
 ### Pré-requisito (primeira vez)
 
@@ -316,20 +317,20 @@ node node_modules/jest/bin/jest.js --no-coverage --forceExit
 
 Valida: DynamoDB (tabelas, GSI, PITR), SQS+DLQ, EventBridge, Cognito (trigger + `ALLOW_AUTO_CONFIRM`), 7 Lambdas (handlers, envs, timeout `createOrder`), 8 rotas API, stage `$default` com throttling, S3, CloudFront, ResponseHeadersPolicy, IAM Bedrock restrito por ARN, 6 alarmes, Budget, Outputs.
 
-### Backend (`backend/`) — 106 testes
+### Backend (`backend/`) — 131 testes
 
 ```bash
 cd backend
 node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --forceExit
 ```
 
-Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (server-side pricing, sanitização de quantidade, limite de 50 itens, validação de `metodoPagamento`), processOrder (SQS + idempotência + batch multi-record), getOrders (JWT + 403 + log sanitizado), getProducts, semanticSearch (cosseno + fallback), chatRag (RAG + truncamento de histórico + anti-alucinação + mismatch id/nome + empate de preço em "mais barato/mais caro"), `Content-Type` com `charset=utf-8` nos handlers.
+Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (server-side pricing, sanitização de quantidade, limite de 50 itens, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo), processOrder (SQS + idempotência + batch multi-record), getOrders (JWT + 403 + log sanitizado), getProducts, semanticSearch (cosseno + fallback), chatRag (RAG + truncamento de histórico + anti-alucinação + mismatch id/nome + empate de preço em "mais barato/mais caro"), `Content-Type` com `charset=utf-8` nos handlers.
 
-### Frontend (`frontend/__tests__/`) — 84 testes
+### Frontend (`frontend/__tests__/`) — 91 testes
 
 ```bash
 cd frontend/__tests__
 node node_modules/jest/bin/jest.js --no-coverage --forceExit
 ```
 
-Cobre: auth.js (8 erros Cognito + login/logout), app.js real em jsdom (total e rótulo por quantidade, deduplicação de DLC/assinatura) + checkout + guarda de sessão do perfil, `renderMarkdownSafe` (negrito, itálico, links Markdown com `rel="noopener noreferrer"`, URL solta → "Ver página do jogo", escape XSS, bloqueio de `javascript:`), GEO (robots.txt, sitemap, llms.txt, JSON-LD, og:image) e identidade visual (logo, widget de chat).
+Cobre: auth.js (8 erros Cognito + login/logout), app.js real em jsdom (total e rótulo por quantidade, deduplicação de DLC/assinatura) + checkout (agrupamento e payload `montarItemPedido` com `dlcId`/`planoId`) + guarda de sessão do perfil, `renderMarkdownSafe` (negrito, itálico, links Markdown com `rel="noopener noreferrer"`, URL solta → "Ver página do jogo", escape XSS, bloqueio de `javascript:`), GEO (robots.txt, sitemap, llms.txt, JSON-LD, og:image) e identidade visual (logo, widget de chat).
