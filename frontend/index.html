@@ -594,6 +594,12 @@
         }
     }
 
+    // Chamada por app.js ao abrir o carrinho lateral.
+    function fecharChat() {
+        chatOpen = false;
+        document.getElementById('chat-box').style.display = 'none';
+    }
+
     function chatSuggest(text) {
         document.getElementById('chat-input').value = text;
         sendChatMessage();

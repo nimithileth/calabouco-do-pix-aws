@@ -415,14 +415,25 @@ function removerDoCarrinho(index) {
     atualizarCarrinhoHTML();
 }
 
+// Reflete o estado do carrinho lateral no <body>: com o carrinho aberto, o CSS esconde o
+// widget do Oráculo (que ficava por cima do rodapé e dos botões do carrinho) e a janela
+// do chat é fechada, para não reaparecer aberta quando o carrinho fechar.
+function sincronizarEstadoCarrinho() {
+    const aberto = document.getElementById('carrinho-lateral').classList.contains('ativo');
+    document.body.classList.toggle('carrinho-aberto', aberto);
+    if (aberto && typeof fecharChat === 'function') fecharChat();
+}
+
 function abrirCarrinho() {
     document.getElementById('carrinho-lateral').classList.add('ativo');
     document.getElementById('overlay').classList.add('ativo');
+    sincronizarEstadoCarrinho();
 }
 
 function toggleCarrinho() {
     document.getElementById('carrinho-lateral').classList.toggle('ativo');
     document.getElementById('overlay').classList.toggle('ativo');
+    sincronizarEstadoCarrinho();
 }
 
 function iniciarCheckout() {

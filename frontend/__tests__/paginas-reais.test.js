@@ -222,6 +222,80 @@ describe('carrinho.html — sem cupom MASMORRA10', () => {
 
 // ─── 6) sessão expirada não pode apagar o carrinho ────────────────────────────
 
+describe('index.html + app.js — widget do Oráculo some com o carrinho lateral aberto (código real)', () => {
+  // Trecho real do chat em index.html (estado + toggleChat + fecharChat).
+  const trechoChat = ler('index.html').match(/let chatOpen = false;[\s\S]*?(?=\n\s*function chatSuggest)/);
+  // Regra real do style.css que esconde o widget.
+  const regraCss = ler('style.css').match(/body\.carrinho-aberto #chat-widget \{[^}]*\}/);
+
+  function montar() {
+    const dom = criarPagina({
+      html: `
+        <style>${regraCss ? regraCss[0] : ''}</style>
+        <div class="overlay" id="overlay"></div>
+        <div class="carrinho-lateral" id="carrinho-lateral"></div>
+        <div id="chat-widget" style="position:fixed;bottom:24px;right:24px;z-index:9999;">
+          <button id="chat-toggle">Pergunte ao Oráculo</button>
+          <div id="chat-box" style="display:none;"><input id="chat-input"></div>
+        </div>`,
+      scripts: ['auth.js', 'app.js'],
+    });
+    new vm.Script(trechoChat[0], { filename: 'index.html#chat' }).runInContext(dom.getInternalVMContext());
+    const doc = dom.window.document;
+    const widgetVisivel = () => dom.window.getComputedStyle(doc.getElementById('chat-widget')).display !== 'none';
+    return { dom, doc, widgetVisivel };
+  }
+
+  it('os trechos de index.html e style.css existem', () => {
+    expect(trechoChat).not.toBeNull();
+    expect(trechoChat[0]).toContain('function fecharChat()');
+    expect(regraCss[0]).toContain('display: none');
+  });
+
+  it('abrir o carrinho esconde o widget; fechar devolve o botão', () => {
+    const { dom, doc, widgetVisivel } = montar();
+    expect(widgetVisivel()).toBe(true);
+
+    dom.window.eval('toggleCarrinho()');
+    expect(doc.body.classList.contains('carrinho-aberto')).toBe(true);
+    expect(widgetVisivel()).toBe(false);
+
+    dom.window.eval('toggleCarrinho()');
+    expect(doc.body.classList.contains('carrinho-aberto')).toBe(false);
+    expect(widgetVisivel()).toBe(true);
+  });
+
+  it('abrirCarrinho() (ao adicionar item) também esconde o widget', () => {
+    const { dom, doc, widgetVisivel } = montar();
+    dom.window.eval('abrirCarrinho()');
+    expect(doc.body.classList.contains('carrinho-aberto')).toBe(true);
+    expect(widgetVisivel()).toBe(false);
+  });
+
+  it('com o chat aberto, abrir o carrinho fecha a janela; ao fechar o carrinho só o botão volta', () => {
+    const { dom, doc } = montar();
+    dom.window.eval('toggleChat()');
+    expect(doc.getElementById('chat-box').style.display).toBe('flex');
+
+    dom.window.eval('toggleCarrinho()');
+    expect(doc.getElementById('chat-box').style.display).toBe('none');
+
+    dom.window.eval('toggleCarrinho()');
+    expect(doc.getElementById('chat-box').style.display).toBe('none');
+    dom.window.eval('toggleChat()'); // estado consistente: um clique reabre
+    expect(doc.getElementById('chat-box').style.display).toBe('flex');
+  });
+
+  it('em página sem chat (fecharChat inexistente) o carrinho abre sem erro', () => {
+    const dom = criarPagina({
+      html: '<div id="overlay"></div><div id="carrinho-lateral"></div>',
+      scripts: ['auth.js', 'app.js'],
+    });
+    expect(() => dom.window.eval('toggleCarrinho()')).not.toThrow();
+    expect(dom.window.document.body.classList.contains('carrinho-aberto')).toBe(true);
+  });
+});
+
 describe('auth.js — atualizarHeaderAuth não interpreta o e-mail como HTML (código real)', () => {
   const PAYLOAD = '<img src=x onerror="window.__xss=1">@x.com';
 

@@ -2366,3 +2366,9 @@ header h1::after {
     transform: scale(1.06);
     filter: brightness(1.15);
 }
+
+/* Com o carrinho lateral aberto, o widget do Oráculo (botão + janela) sai de cena para não
+   cobrir o rodapé e os botões do carrinho. app.js liga/desliga a classe no <body>. */
+body.carrinho-aberto #chat-widget {
+    display: none !important;
+}
