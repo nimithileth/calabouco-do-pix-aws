@@ -502,6 +502,14 @@ describe('Observabilidade (RF-05)', () => {
   it('cria AWS Budget (RF-05)', () => {
     template.resourceCountIs('AWS::Budgets::Budget', 1);
   });
+
+  it('budget sem BudgetName fixo (replacement não colide com o budget antigo)', () => {
+    const budgets = template.findResources('AWS::Budgets::Budget');
+    const props: any = Object.values(budgets)[0].Properties;
+    expect(props.Budget).toBeDefined();
+    expect(props.Budget).not.toHaveProperty('BudgetName');
+    expect(props.Budget).toMatchObject({ BudgetType: 'COST', TimeUnit: 'MONTHLY' });
+  });
 });
 
 // ─── IA — Desafio 2 ───────────────────────────────────────────────────────────

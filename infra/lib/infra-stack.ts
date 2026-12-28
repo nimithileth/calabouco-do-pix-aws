@@ -398,11 +398,14 @@ export class InfraStack extends cdk.Stack {
 
     // O budget é apenas de ALERTA (e-mail): NÃO bloqueia nem limita gastos.
     // Sem Budget Actions automáticas (exigiriam roles/IAM extras e podem quebrar o deploy).
+    // Sem BudgetName fixo: mudanças como incluir uma notificação forçam replacement do
+    // AWS::Budgets::Budget, e o CloudFormation cria o novo antes de apagar o antigo. Com nome
+    // fixo o novo colide com o antigo ("same name but a different internalId"). Sem nome, o
+    // CloudFormation gera um nome único a cada recurso.
     new cdk.CfnResource(this, 'CalaboucoBudget', {
       type: 'AWS::Budgets::Budget',
       properties: {
         Budget: {
-          BudgetName: 'CalaboucoBudget',
           BudgetType: 'COST',
           TimeUnit: 'MONTHLY',
           BudgetLimit: { Amount: monthlyBudgetParam.valueAsNumber, Unit: 'USD' },

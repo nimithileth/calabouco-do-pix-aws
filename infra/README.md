@@ -33,7 +33,7 @@ Outputs: `ApiEndpointURL` e `LojaPublicaURL`.
 ```bash
 npm install
 npm run build        # tsc
-npm test             # jest (75 testes; leva alguns minutos por causa do empacotamento de assets)
+npm test             # jest (76 testes; leva alguns minutos por causa do empacotamento de assets)
 npx cdk synth
 ```
 

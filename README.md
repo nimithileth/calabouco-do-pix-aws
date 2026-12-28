@@ -314,7 +314,7 @@ calabouco-do-pix-aws/
 ├── infra/                      # IaC AWS CDK (TypeScript)
 │   ├── bin/infra.ts
 │   ├── lib/infra-stack.ts      # IAM Bedrock por ARN, throttling por rota, concorrência reservada, PITR, timeouts
-│   ├── test/infra.test.ts      # 75 testes
+│   ├── test/infra.test.ts      # 76 testes
 │   └── package.json
 ├── scripts/                    # Scripts offline/batch
 │   ├── enrich-catalog.mjs      # Enriquece catálogo com Bedrock Nova Micro
@@ -360,7 +360,7 @@ node seed.mjs
 
 ## 🧪 Testes automatizados
 
-621 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
+622 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
 
 ### Pré-requisito (primeira vez)
 
@@ -371,7 +371,7 @@ cd ../frontend/__tests__ && npm install
 cd ../../scripts && npm install
 ```
 
-### Infra CDK (`infra/`) — 75 testes
+### Infra CDK (`infra/`) — 76 testes
 
 ```bash
 cd infra
