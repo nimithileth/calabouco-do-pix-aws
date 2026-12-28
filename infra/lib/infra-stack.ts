@@ -223,7 +223,6 @@ export class InfraStack extends cdk.Stack {
     // ─── 7. API Gateway ───────────────────────────────────────────────────────
 
     const httpApi = new apigwv2.HttpApi(this, 'CalaboucoHttpApi', {
-      createDefaultStage: false,
       corsPreflight: {
         allowOrigins: [allowedOriginParam.valueAsString],
         allowMethods: [
@@ -235,16 +234,15 @@ export class InfraStack extends cdk.Stack {
       },
     });
 
-    // Stage $default explícito com throttling para proteger endpoints públicos (/chat, /search)
-    // contra abuso de custo via Bedrock.
-    new apigwv2.HttpStage(this, 'CalaboucoDefaultStage', {
-      httpApi,
-      autoDeploy: true,
-      throttle: {
-        rateLimit: 50,   // requisições/segundo em regime estacionário
-        burstLimit: 100, // pico máximo de requisições simultâneas
-      },
-    });
+    // Aplica throttling no stage $default gerenciado pelo HttpApi via escape hatch.
+    // Protege os endpoints públicos /chat e /search (Bedrock) contra abuso de custo.
+    const cfnDefaultStage = httpApi.defaultStage?.node.defaultChild as apigwv2.CfnStage;
+    if (cfnDefaultStage) {
+      cfnDefaultStage.defaultRouteSettings = {
+        throttlingRateLimit: 50,   // requisições/segundo em regime estacionário
+        throttlingBurstLimit: 100, // pico máximo de requisições simultâneas
+      };
+    }
 
     const authorizer = new authorizers.HttpUserPoolAuthorizer(
       'CalaboucoAuthorizer', userPool, { userPoolClients: [userPoolClient] }
