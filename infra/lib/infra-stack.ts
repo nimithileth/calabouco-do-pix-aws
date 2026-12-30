@@ -46,6 +46,13 @@ export interface InfraStackProps extends cdk.StackProps {
   siteOriginFromDistribution?: boolean;
   /** true: processOrder envia e-mail pelo SES (parâmetro SenderEmail obrigatório). Padrão false. */
   deliveryEmail?: boolean;
+  /**
+   * true: o stage $default do HTTP API passa a depender de todas as rotas (DependsOn).
+   * Sem isso, num deploy do ZERO o CloudFormation cria o stage em paralelo com as rotas e falha com
+   * "Unable to find Route by key POST /chat within the provided RouteSettings".
+   * Padrão false para não alterar o template da InfraStack já em produção.
+   */
+  routeStageDependency?: boolean;
 }
 
 export class InfraStack extends cdk.Stack {
@@ -55,6 +62,7 @@ export class InfraStack extends cdk.Stack {
     const nameSuffix = props?.nameSuffix ?? '';
     const siteOriginFromDistribution = props?.siteOriginFromDistribution ?? false;
     const deliveryEmail = props?.deliveryEmail ?? false;
+    const routeStageDependency = props?.routeStageDependency ?? false;
 
     // A distribuição é criada depois da API; Lazy adia a resolução do domínio até o synth,
     // sem reordenar os constructs (o template legado não muda).
@@ -343,6 +351,16 @@ export class InfraStack extends cdk.Stack {
     httpApi.addRoutes({ path: '/search', methods: [apigwv2.HttpMethod.GET], integration: new integrations.HttpLambdaIntegration('SemanticSearchIntegration', semanticSearchFn) });
     httpApi.addRoutes({ path: '/chat', methods: [apigwv2.HttpMethod.POST], integration: new integrations.HttpLambdaIntegration('ChatRagIntegration', chatRagFn) });
 
+    // O stage usa routeSettings com as chaves 'POST /chat' e 'GET /search'. Num deploy do zero o
+    // CloudFormation cria o stage em paralelo com as rotas, e o routeSettings falha se a rota ainda
+    // não existe. O DependsOn força: rotas primeiro, stage depois. Cobre TODAS as rotas (inclusive as
+    // que forem adicionadas no futuro), porque busca as HttpRoute filhas da API em vez de listá-las.
+    if (routeStageDependency && cfnDefaultStage) {
+      httpApi.node.findAll()
+        .filter((c): c is apigwv2.HttpRoute => c instanceof apigwv2.HttpRoute)
+        .forEach((rota) => cfnDefaultStage.addDependency(rota.node.defaultChild as cdk.CfnResource));
+    }
+
     // ─── 8. S3 + CloudFront ───────────────────────────────────────────────────
 
     const siteBucket = new s3.Bucket(this, 'CalaboucoSiteBucket', {
@@ -480,5 +498,10 @@ export class InfraStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'ApiEndpointURL', { value: httpApi.apiEndpoint });
     new cdk.CfnOutput(this, 'LojaPublicaURL', { value: `https://${dist.distributionDomainName}` });
+    // Com sufixo, o nome da tabela difere do padrão: expõe o nome exato para o seed.mjs (PRODUCTS_TABLE).
+    // Só na stack sufixada, para não alterar o template da InfraStack.
+    if (nameSuffix) {
+      new cdk.CfnOutput(this, 'ProductsTableName', { value: productsTable.tableName });
+    }
   }
 }

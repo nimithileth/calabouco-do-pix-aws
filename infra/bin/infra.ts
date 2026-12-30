@@ -33,4 +33,5 @@ new InfraStack(app, 'CalaboucoDoPix-Desafio3', {
   nameSuffix: '-Desafio3',
   siteOriginFromDistribution: true,
   deliveryEmail: true,
+  routeStageDependency: true,
 });

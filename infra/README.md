@@ -33,7 +33,7 @@ Outputs: `ApiEndpointURL` e `LojaPublicaURL`.
 ```bash
 npm install
 npm run build        # tsc
-npm test             # jest (97 testes; leva alguns minutos por causa do empacotamento de assets)
+npm test             # jest (104 testes; leva alguns minutos por causa do empacotamento de assets)
 npx cdk synth
 ```
 
@@ -66,6 +66,9 @@ Em conta nova o limite total de concorrência pode ser 10, e a AWS exige que pel
 | `nameSuffix: '-Desafio3'` | Anexa o sufixo a todos os nomes físicos fixos: tabelas, EventBus, filas, tópico SNS, política IAM do Bedrock, política de headers do CloudFront e os 7 alarmes. Sem isso as stacks colidiriam (tabelas e filas dão erro; SNS e alarmes seriam sobrescritos em silêncio). |
 | `siteOriginFromDistribution: true` | Remove o parâmetro `AllowedOrigin`. O CORS e a variável `STORE_URL` (links do Oráculo e da busca) usam o domínio do CloudFront da própria stack. |
 | `deliveryEmail: true` | Cria o parâmetro `SenderEmail` (sem valor padrão), a variável `SENDER_EMAIL` no `processOrder` e a permissão `ses:SendEmail` com a condição `ses:FromAddress`. |
+| `routeStageDependency: true` | O stage `$default` passa a ter `DependsOn` em todas as rotas. Sem isso, num deploy do zero o CloudFormation cria o stage em paralelo com as rotas e falha com `Unable to find Route by key POST /chat within the provided RouteSettings`. A `InfraStack` não usa, para o template dela não mudar. |
+
+Com `nameSuffix`, a stack também publica o Output `ProductsTableName` (nome exato da tabela para o `seed.mjs`).
 
 Deploy (no CMD, sempre com o nome da stack, para não publicar a `InfraStack` junto):
 

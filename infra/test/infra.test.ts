@@ -37,6 +37,7 @@ beforeAll(() => {
     nameSuffix: '-Desafio3',
     siteOriginFromDistribution: true,
     deliveryEmail: true,
+    routeStageDependency: true,
   });
   template = Template.fromStack(stack);
   d3Template = Template.fromStack(d3Stack);
@@ -967,6 +968,72 @@ describe('Desafio 3 — proteções mantidas', () => {
 });
 
 // ─── Outputs ──────────────────────────────────────────────────────────────────
+
+// ─── Stage x rotas: deploy do zero ───────────────────────────────────────────
+
+/** Devolve [stage, rotas] do template, com os ids lógicos das rotas. */
+function stageERotas(t: Template) {
+  const tpl: any = t.toJSON();
+  const stages = Object.entries(tpl.Resources as Record<string, any>).filter(([, r]) => r.Type === 'AWS::ApiGatewayV2::Stage');
+  const rotas = Object.entries(tpl.Resources as Record<string, any>).filter(([, r]) => r.Type === 'AWS::ApiGatewayV2::Route');
+  return { stage: stages[0][1] as any, stages, rotas };
+}
+
+describe('Desafio 3 — o stage só é criado depois das rotas (deploy do zero)', () => {
+  // Regressão do erro do primeiro deploy:
+  // "Unable to find Route by key POST /chat within the provided RouteSettings"
+  it('o stage $default tem DependsOn em TODAS as 6 rotas', () => {
+    const { stage, rotas } = stageERotas(d3Template);
+    expect(rotas).toHaveLength(6);
+    expect(stage.DependsOn).toEqual(expect.arrayContaining(rotas.map(([id]) => id)));
+  });
+
+  it('cada chave de RouteSettings tem uma rota correspondente da qual o stage depende', () => {
+    const { stage, rotas } = stageERotas(d3Template);
+    const chaves = Object.keys(stage.Properties.RouteSettings);
+    expect(chaves.sort()).toEqual(['GET /search', 'POST /chat']);
+    chaves.forEach((chave) => {
+      const rota = rotas.find(([, r]: [string, any]) => r.Properties.RouteKey === chave);
+      expect(rota).toBeDefined();
+      expect(stage.DependsOn).toContain(rota![0]);
+    });
+  });
+
+  it('as rotas públicas de IA (POST /chat e GET /search) estão entre as dependências', () => {
+    const { stage, rotas } = stageERotas(d3Template);
+    ['POST /chat', 'GET /search'].forEach((chave) => {
+      const id = rotas.find(([, r]: [string, any]) => r.Properties.RouteKey === chave)![0];
+      expect(stage.DependsOn).toContain(id);
+    });
+  });
+
+  it('InfraStack (props padrão) continua SEM DependsOn no stage (template em produção não muda)', () => {
+    const { stage } = stageERotas(template);
+    expect(stage.DependsOn).toBeUndefined();
+  });
+
+  it('o stage não cria dependência circular: as rotas não dependem do stage', () => {
+    const { stages, rotas } = stageERotas(d3Template);
+    const idStage = stages[0][0];
+    rotas.forEach(([, r]: [string, any]) => {
+      expect(JSON.stringify(r)).not.toContain(idStage);
+    });
+  });
+});
+
+describe('Desafio 3 — Output com o nome da tabela de produtos (seed.mjs)', () => {
+  it('expõe ProductsTableName com o nome exato da tabela da stack', () => {
+    const out: any = (d3Template.toJSON() as any).Outputs;
+    expect(out).toHaveProperty('ProductsTableName');
+    const idTabela = Object.entries((d3Template.toJSON() as any).Resources as Record<string, any>)
+      .find(([, r]: [string, any]) => r.Type === 'AWS::DynamoDB::Table' && r.Properties.TableName === `CalaboucoProducts${SUFFIX}`)![0];
+    expect(out.ProductsTableName.Value).toEqual({ Ref: idTabela });
+  });
+
+  it('a InfraStack não ganha esse output (template em produção não muda)', () => {
+    expect((template.toJSON() as any).Outputs).not.toHaveProperty('ProductsTableName');
+  });
+});
 
 describe('CloudFormation Outputs', () => {
   it('exporta ApiEndpointURL', () => {

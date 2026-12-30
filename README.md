@@ -231,7 +231,7 @@ set PRODUCTS_TABLE=CalaboucoProducts-Desafio3
 node seed.mjs
 ```
 
-O deploy imprime `ApiEndpointURL` e `LojaPublicaURL`, que é o endereço do site novo.
+O deploy imprime `ApiEndpointURL`, `LojaPublicaURL` (o endereço do site novo) e `ProductsTableName`, que é o valor exato para usar em `PRODUCTS_TABLE`.
 
 ### Limitações conhecidas
 
@@ -390,7 +390,7 @@ calabouco-do-pix-aws/
 ├── infra/                      # IaC AWS CDK (TypeScript)
 │   ├── bin/infra.ts
 │   ├── lib/infra-stack.ts      # IAM Bedrock por ARN, throttling por rota, concorrência reservada, PITR, timeouts
-│   ├── test/infra.test.ts      # 97 testes
+│   ├── test/infra.test.ts      # 104 testes
 │   └── package.json
 ├── scripts/                    # Scripts offline/batch
 │   ├── enrich-catalog.mjs      # Enriquece catálogo com Bedrock Nova Micro
@@ -436,7 +436,7 @@ node seed.mjs
 
 ## 🧪 Testes automatizados
 
-829 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
+836 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
 
 ### Pré-requisito (primeira vez)
 
@@ -447,7 +447,7 @@ cd ../frontend/__tests__ && npm install
 cd ../../scripts && npm install
 ```
 
-### Infra CDK (`infra/`) — 97 testes
+### Infra CDK (`infra/`) — 104 testes
 
 ```bash
 cd infra
