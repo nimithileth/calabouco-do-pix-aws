@@ -39,17 +39,39 @@ export function resolveAiReservedConcurrency(raw: unknown): number | undefined {
   return n;
 }
 
+export interface InfraStackProps extends cdk.StackProps {
+  /** Sufixo anexado a todos os nomes físicos fixos (permite uma segunda stack na mesma conta/região). Padrão ''. */
+  nameSuffix?: string;
+  /** true: CORS e STORE_URL vêm do CloudFront da própria stack (sem o parâmetro AllowedOrigin). Padrão false. */
+  siteOriginFromDistribution?: boolean;
+  /** true: processOrder envia e-mail pelo SES (parâmetro SenderEmail obrigatório). Padrão false. */
+  deliveryEmail?: boolean;
+}
+
 export class InfraStack extends cdk.Stack {
-  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+  constructor(scope: Construct, id: string, props?: InfraStackProps) {
     super(scope, id, props);
+
+    const nameSuffix = props?.nameSuffix ?? '';
+    const siteOriginFromDistribution = props?.siteOriginFromDistribution ?? false;
+    const deliveryEmail = props?.deliveryEmail ?? false;
+
+    // A distribuição é criada depois da API; Lazy adia a resolução do domínio até o synth,
+    // sem reordenar os constructs (o template legado não muda).
+    let distribution: cloudfront.Distribution | undefined;
+    const storeUrl = cdk.Lazy.string({
+      produce: () => `https://${distribution!.distributionDomainName}`,
+    });
 
     // ─── Parâmetros ───────────────────────────────────────────────────────────
 
-    const allowedOriginParam = new cdk.CfnParameter(this, 'AllowedOrigin', {
-      type: 'String',
-      default: 'https://d3eiz2ykv9d06r.cloudfront.net',
-      description: 'Origem CORS permitida (URL pública do CloudFront)',
-    });
+    const allowedOriginParam = siteOriginFromDistribution
+      ? undefined
+      : new cdk.CfnParameter(this, 'AllowedOrigin', {
+        type: 'String',
+        default: 'https://d3eiz2ykv9d06r.cloudfront.net',
+        description: 'Origem CORS permitida (URL pública do CloudFront)',
+      });
 
     const alertEmailParam = new cdk.CfnParameter(this, 'AlertEmail', {
       type: 'String',
@@ -69,12 +91,22 @@ export class InfraStack extends cdk.Stack {
       description: 'Model ID do Amazon Bedrock para o chatbot RAG',
     });
 
+    // Sem default: o deploy exige o valor. Precisa ser identidade verificada no SES.
+    const senderParam = deliveryEmail
+      ? new cdk.CfnParameter(this, 'SenderEmail', {
+        type: 'String',
+        allowedPattern: '^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$',
+        constraintDescription: 'Informe um e-mail válido (identidade verificada no SES)',
+        description: 'E-mail remetente das mensagens de entrega (identidade verificada no Amazon SES)',
+      })
+      : undefined;
+
     // ─── 1. DynamoDB ───────────────────────────────────────────────────────────
 
     // removalPolicy: DESTROY é intencional — ambiente de demo/portfólio para facilitar limpeza.
     // Em produção real substitua por RETAIN.
     const productsTable = new dynamodb.Table(this, 'ProductsTable', {
-      tableName: 'CalaboucoProducts',
+      tableName: `CalaboucoProducts${nameSuffix}`,
       partitionKey: { name: 'id', type: dynamodb.AttributeType.NUMBER },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
@@ -84,7 +116,7 @@ export class InfraStack extends cdk.Stack {
     // removalPolicy: DESTROY é intencional — ambiente de demo/portfólio para facilitar limpeza.
     // Em produção real substitua por RETAIN.
     const ordersTable = new dynamodb.Table(this, 'OrdersTable', {
-      tableName: 'CalaboucoOrders',
+      tableName: `CalaboucoOrders${nameSuffix}`,
       partitionKey: { name: 'orderId', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
@@ -101,18 +133,18 @@ export class InfraStack extends cdk.Stack {
     // ─── 2. EventBridge ───────────────────────────────────────────────────────
 
     const eventBus = new events.EventBus(this, 'CalaboucoEventBus', {
-      eventBusName: 'CalaboucoEventBus',
+      eventBusName: `CalaboucoEventBus${nameSuffix}`,
     });
 
     // ─── 3. SQS + DLQ ─────────────────────────────────────────────────────────
 
     const ordersDlq = new sqs.Queue(this, 'CalaboucoOrdersDLQ', {
-      queueName: 'CalaboucoOrdersDLQ',
+      queueName: `CalaboucoOrdersDLQ${nameSuffix}`,
       retentionPeriod: cdk.Duration.days(14),
     });
 
     const ordersQueue = new sqs.Queue(this, 'CalaboucoOrdersQueue', {
-      queueName: 'CalaboucoOrdersQueue',
+      queueName: `CalaboucoOrdersQueue${nameSuffix}`,
       visibilityTimeout: cdk.Duration.seconds(30),
       deadLetterQueue: { queue: ordersDlq, maxReceiveCount: 3 },
     });
@@ -175,9 +207,23 @@ export class InfraStack extends cdk.Stack {
       // Precisa ficar abaixo do visibilityTimeout da fila (30s) para a mensagem não
       // voltar a ficar visível enquanto ainda está sendo processada.
       timeout: cdk.Duration.seconds(29),
-      environment: { ORDERS_TABLE: ordersTable.tableName },
+      environment: {
+        ORDERS_TABLE: ordersTable.tableName,
+        ...(senderParam ? { SENDER_EMAIL: senderParam.valueAsString } : {}),
+      },
     });
     ordersTable.grantReadWriteData(processOrderFn);
+
+    if (senderParam) {
+      // SESv2 SendEmail usa a action ses:SendEmail. Em sandbox o destinatário também precisa
+      // ser identidade verificada, então o recurso é identity/* (conta/região), restrito pelo From.
+      processOrderFn.addToRolePolicy(new iam.PolicyStatement({
+        effect: iam.Effect.ALLOW,
+        actions: ['ses:SendEmail'],
+        resources: [cdk.Stack.of(this).formatArn({ service: 'ses', resource: 'identity', resourceName: '*' })],
+        conditions: { StringEquals: { 'ses:FromAddress': senderParam.valueAsString } },
+      }));
+    }
 
     const getOrdersFn = new lambda.Function(this, 'GetOrdersFn', {
       runtime: lambda.Runtime.NODEJS_22_X,
@@ -202,7 +248,7 @@ export class InfraStack extends cdk.Stack {
 
     // Política IAM mínima para Bedrock — apenas InvokeModel nos dois modelos específicos utilizados
     const bedrockInvokePolicy = new iam.Policy(this, 'BedrockInvokePolicy', {
-      policyName: 'CalaboucoBedrockInvokePolicy',
+      policyName: `CalaboucoBedrockInvokePolicy${nameSuffix}`,
       statements: [
         new iam.PolicyStatement({
           effect: iam.Effect.ALLOW,
@@ -233,6 +279,7 @@ export class InfraStack extends cdk.Stack {
       environment: {
         AWS_REGION_OVERRIDE: this.region,
         EMBED_MODEL_ID: 'amazon.titan-embed-text-v2:0',
+        ...(siteOriginFromDistribution ? { STORE_URL: storeUrl } : {}),
       },
     });
     semanticSearchFn.role?.attachInlinePolicy(bedrockInvokePolicy);
@@ -248,6 +295,7 @@ export class InfraStack extends cdk.Stack {
         AWS_REGION_OVERRIDE: this.region,
         EMBED_MODEL_ID: 'amazon.titan-embed-text-v2:0',
         BEDROCK_MODEL_ID: bedrockModelParam.valueAsString,
+        ...(siteOriginFromDistribution ? { STORE_URL: storeUrl } : {}),
       },
     });
     chatRagFn.role?.attachInlinePolicy(bedrockInvokePolicy);
@@ -256,7 +304,7 @@ export class InfraStack extends cdk.Stack {
 
     const httpApi = new apigwv2.HttpApi(this, 'CalaboucoHttpApi', {
       corsPreflight: {
-        allowOrigins: [allowedOriginParam.valueAsString],
+        allowOrigins: [allowedOriginParam ? allowedOriginParam.valueAsString : storeUrl],
         allowMethods: [
           apigwv2.CorsHttpMethod.GET,
           apigwv2.CorsHttpMethod.POST,
@@ -304,7 +352,7 @@ export class InfraStack extends cdk.Stack {
     });
 
     const securityHeadersPolicy = new cloudfront.ResponseHeadersPolicy(this, 'CalaboucoSecurityHeaders', {
-      responseHeadersPolicyName: 'CalaboucoSecurityHeaders',
+      responseHeadersPolicyName: `CalaboucoSecurityHeaders${nameSuffix}`,
       securityHeadersBehavior: {
         contentTypeOptions: { override: true },
         frameOptions: { frameOption: cloudfront.HeadersFrameOption.DENY, override: true },
@@ -312,7 +360,7 @@ export class InfraStack extends cdk.Stack {
       },
     });
 
-    const distribution = new cloudfront.Distribution(this, 'CalaboucoDistribution', {
+    const dist = new cloudfront.Distribution(this, 'CalaboucoDistribution', {
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(siteBucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
@@ -321,6 +369,7 @@ export class InfraStack extends cdk.Stack {
       },
       defaultRootObject: 'index.html',
     });
+    distribution = dist;
 
     new s3deploy.BucketDeployment(this, 'DeployFrontend', {
       sources: [
@@ -334,14 +383,14 @@ export class InfraStack extends cdk.Stack {
         }),
       ],
       destinationBucket: siteBucket,
-      distribution,
+      distribution: dist,
       distributionPaths: ['/*'],
     });
 
     // ─── 9. SNS + CloudWatch Alarms ───────────────────────────────────────────
 
     const alertTopic = new sns.Topic(this, 'CalaboucoAlerts', {
-      topicName: 'CalaboucoAlerts',
+      topicName: `CalaboucoAlerts${nameSuffix}`,
       displayName: 'Calabouço do Pix — Alertas',
     });
     alertTopic.addSubscription(new snsSubscriptions.EmailSubscription(alertEmailParam.valueAsString));
@@ -349,7 +398,7 @@ export class InfraStack extends cdk.Stack {
 
     const makeErrorAlarm = (id: string, name: string, fn: lambda.Function) =>
       new cloudwatch.Alarm(this, id, {
-        alarmName: name,
+        alarmName: `${name}${nameSuffix}`,
         metric: fn.metricErrors({ period: cdk.Duration.minutes(1), statistic: 'Sum' }),
         threshold: 1,
         comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
@@ -358,7 +407,7 @@ export class InfraStack extends cdk.Stack {
       });
 
     const dlqAlarm = new cloudwatch.Alarm(this, 'DlqMessagesAlarm', {
-      alarmName: 'CalaboucoDLQMessages',
+      alarmName: `CalaboucoDLQMessages${nameSuffix}`,
       metric: ordersDlq.metricApproximateNumberOfMessagesVisible({ period: cdk.Duration.minutes(1), statistic: 'Maximum' }),
       threshold: 1,
       comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
@@ -372,7 +421,7 @@ export class InfraStack extends cdk.Stack {
     const chatRagErrorsAlarm = makeErrorAlarm('ChatRagErrorsAlarm', 'CalaboucoChatRagErrors', chatRagFn);
 
     const api5xxAlarm = new cloudwatch.Alarm(this, 'Api5xxAlarm', {
-      alarmName: 'CalaboucoApi5xx',
+      alarmName: `CalaboucoApi5xx${nameSuffix}`,
       // HTTP API publica '5xx'; a métrica '5XXError' é de REST API e nunca dispara aqui.
       metric: httpApi.metricServerError({ period: cdk.Duration.minutes(1), statistic: 'Sum' }),
       threshold: 1,
@@ -383,7 +432,7 @@ export class InfraStack extends cdk.Stack {
 
     // Detecta abuso cedo: muitas invocações do chat (Bedrock) em 5 minutos.
     const chatRagInvocationsAlarm = new cloudwatch.Alarm(this, 'ChatRagInvocationsAlarm', {
-      alarmName: 'CalaboucoChatRagInvocations',
+      alarmName: `CalaboucoChatRagInvocations${nameSuffix}`,
       metric: chatRagFn.metricInvocations({ period: cdk.Duration.minutes(5), statistic: 'Sum' }),
       threshold: 300,
       comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
@@ -430,6 +479,6 @@ export class InfraStack extends cdk.Stack {
     // ─── Outputs ─────────────────────────────────────────────────────────────
 
     new cdk.CfnOutput(this, 'ApiEndpointURL', { value: httpApi.apiEndpoint });
-    new cdk.CfnOutput(this, 'LojaPublicaURL', { value: `https://${distribution.distributionDomainName}` });
+    new cdk.CfnOutput(this, 'LojaPublicaURL', { value: `https://${dist.distributionDomainName}` });
   }
 }

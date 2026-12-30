@@ -1,8 +1,96 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import crypto from "node:crypto";
+import {
+    gerarChaveMidiaDigital,
+    mascararEmail,
+    montarEmailDigital,
+    montarEmailFisico,
+} from "./delivery.mjs";
 
 const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const sesClient = new SESv2Client({});
+
+const montarEmail = (pedido, chaves, opcoes) => (
+    pedido.deliveryType === "digital"
+        ? montarEmailDigital(pedido, chaves)
+        : montarEmailFisico(pedido, opcoes)
+);
+
+/**
+ * Envia o e-mail de entrega (melhor esforço) e grava emailStatus. Nunca lança:
+ * falha do SES (sandbox, identidade não verificada, throttling, rede) não pode
+ * enviar a mensagem do SQS para a DLQ nem desfazer a confirmação do pedido.
+ */
+async function enviarEmailEntrega(pedido, chaves) {
+    let enviado = false;
+    let erro = null;
+
+    try {
+        const sender = process.env.SENDER_EMAIL;
+        if (!sender || !sender.trim()) {
+            const e = new Error("SENDER_EMAIL ausente");
+            e.name = "SenderEmailAusente";
+            throw e;
+        }
+        const { to, subject, text } = montarEmail(pedido, chaves, { redigirEndereco: false });
+        if (typeof to !== "string" || !to) {
+            const e = new Error("destinatário ausente");
+            e.name = "DestinatarioAusente";
+            throw e;
+        }
+        await sesClient.send(new SendEmailCommand({
+            FromEmailAddress: sender,
+            Destination: { ToAddresses: [to] },
+            Content: {
+                Simple: {
+                    Subject: { Data: subject, Charset: "UTF-8" },
+                    Body: { Text: { Data: text, Charset: "UTF-8" } },
+                },
+            },
+        }));
+        enviado = true;
+    } catch (err) {
+        erro = err;
+    }
+
+    const emailStatus = enviado ? "sent" : "simulated_or_failed";
+
+    if (enviado) {
+        console.log(`Pedido ${pedido.orderId}: e-mail de entrega enviado. emailStatus: ${emailStatus}`);
+    } else {
+        // LGPD: só o nome do erro (a mensagem do SES pode conter o endereço). O conteúdo do e-mail
+        // é logado para simulação, com destinatário mascarado e endereço redigido.
+        // As chaves aparecem no corpo logado de propósito: são chaves mock.
+        let simulado = null;
+        try {
+            const { to, subject, text } = montarEmail(pedido, chaves, { redigirEndereco: true });
+            simulado = { to: mascararEmail(to), subject, text };
+        } catch {
+            simulado = null; // dados de entrega malformados: loga só o erro abaixo
+        }
+        console.warn(`Pedido ${pedido.orderId}: e-mail de entrega não enviado (simulado).`, {
+            orderId: pedido.orderId,
+            erro: erro?.name || "Error",
+            email: simulado,
+        });
+    }
+
+    try {
+        await docClient.send(new UpdateCommand({
+            TableName: process.env.ORDERS_TABLE,
+            Key: { orderId: pedido.orderId },
+            UpdateExpression: "SET emailStatus = :emailStatus, emailProcessedAt = :emailProcessedAt",
+            ExpressionAttributeValues: {
+                ":emailStatus": emailStatus,
+                ":emailProcessedAt": new Date().toISOString(),
+            },
+        }));
+    } catch (err) {
+        console.warn(`Pedido ${pedido.orderId}: falha ao gravar emailStatus (${err?.name || "Error"}).`);
+    }
+}
 
 export const handler = async (event) => {
     // RF-01: handler consome eventos do SQS.
@@ -22,11 +110,15 @@ export const handler = async (event) => {
         // Idempotência: as chaves só são gravadas pelo UpdateCommand condicional abaixo
         // (status ausente ou PENDING); reentrega do evento cai em ConditionalCheckFailed e as
         // chaves recém-geradas são descartadas.
-        const chavesGeradas = (pedido.itens || []).flatMap((item) => {
+        // deliveryType: "digital" → chave XXXX-XXXX-XXXX por unidade; "physical" → sem chaves;
+        // ausente (pedido legado) → formato antigo PIX-XXXXXX-XXXXXX e sem e-mail.
+        const chavesGeradas = pedido.deliveryType === "physical" ? [] : (pedido.itens || []).flatMap((item) => {
             const qtd = Math.max(1, Number(item.quantidade) || 1);
             return Array.from({ length: qtd }, () => ({
                 item: item.nome,
-                chaveAtivacao: `PIX-${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+                chaveAtivacao: pedido.deliveryType === "digital"
+                    ? gerarChaveMidiaDigital()
+                    : `PIX-${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
             }));
         });
 
@@ -60,6 +152,11 @@ export const handler = async (event) => {
             }
             // Falha real (rede, throttle, etc.) — propaga para o SQS fazer retry → DLQ
             throw err;
+        }
+
+        // Só chega aqui após a confirmação condicional (nunca em mensagem duplicada).
+        if (pedido.deliveryType === "digital" || pedido.deliveryType === "physical") {
+            await enviarEmailEntrega(pedido, chavesGeradas);
         }
     }
 };

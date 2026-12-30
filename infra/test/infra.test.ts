@@ -24,13 +24,22 @@ import * as path from 'path';
 import { InfraStack, resolveAiReservedConcurrency } from '../lib/infra-stack';
 
 let template: Template;
+let d3Template: Template;
 let assemblyDir: string;
 
 beforeAll(() => {
   assemblyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'infra-test-asm-'));
+  // Mesma App para as duas stacks: os assets são empacotados uma única vez.
   const app = new cdk.App({ outdir: assemblyDir });
   const stack = new InfraStack(app, 'TestStack');
+  // Mesmas props de infra/bin/infra.ts para o Desafio 3.
+  const d3Stack = new InfraStack(app, 'TestStackDesafio3', {
+    nameSuffix: '-Desafio3',
+    siteOriginFromDistribution: true,
+    deliveryEmail: true,
+  });
   template = Template.fromStack(stack);
+  d3Template = Template.fromStack(d3Stack);
 });
 
 afterAll(() => {
@@ -730,6 +739,230 @@ describe('IN-04 — permissões da CreateOrder', () => {
       JSON.stringify(s.Resource).includes('OrdersTable') && Array.isArray(s.Action) && s.Action.includes('dynamodb:PutItem'));
     expect(ordersStmt).toBeDefined();
     expect(ordersStmt.Action).toEqual(expect.arrayContaining(['dynamodb:GetItem', 'dynamodb:PutItem']));
+  });
+});
+
+// ─── Desafio 3 — stack paralela e isolada ─────────────────────────────────────
+
+const SUFFIX = '-Desafio3';
+
+/** Coleta os nomes físicos fixos (conta/região únicos) de um template. */
+function physicalNames(t: Template): Set<string> {
+  const names = new Set<string>();
+  const tpl: any = t.toJSON();
+  const add = (v: unknown) => { if (typeof v === 'string') names.add(v); };
+  Object.values(tpl.Resources as Record<string, any>).forEach((r: any) => {
+    const p = r.Properties ?? {};
+    switch (r.Type) {
+      case 'AWS::DynamoDB::Table': add(`table:${p.TableName}`); break;
+      case 'AWS::Events::EventBus': add(`bus:${p.Name}`); break;
+      case 'AWS::SQS::Queue': add(`queue:${p.QueueName}`); break;
+      case 'AWS::SNS::Topic': add(`topic:${p.TopicName}`); break;
+      case 'AWS::CloudWatch::Alarm': add(`alarm:${p.AlarmName}`); break;
+      // As "*DefaultPolicy*" geradas pelo CDK são inline por role (sem colisão); só os nomes fixos contam.
+      case 'AWS::IAM::Policy':
+        if (!String(p.PolicyName).includes('DefaultPolicy')) add(`policy:${p.PolicyName}`);
+        break;
+      case 'AWS::CloudFront::ResponseHeadersPolicy':
+        add(`rhp:${p.ResponseHeadersPolicyConfig?.Name}`); break;
+    }
+  });
+  return names;
+}
+
+function lambdaByHandler(t: Template, handler: string): any {
+  const fns = t.findResources('AWS::Lambda::Function', { Properties: { Handler: handler } });
+  return Object.values(fns)[0] as any;
+}
+
+describe('Invariante — InfraStack (props padrão) não muda', () => {
+  it('mantém os nomes físicos originais literais', () => {
+    template.hasResourceProperties('AWS::DynamoDB::Table', { TableName: 'CalaboucoProducts' });
+    template.hasResourceProperties('AWS::DynamoDB::Table', { TableName: 'CalaboucoOrders' });
+    template.hasResourceProperties('AWS::Events::EventBus', { Name: 'CalaboucoEventBus' });
+    template.hasResourceProperties('AWS::SQS::Queue', { QueueName: 'CalaboucoOrdersDLQ' });
+    template.hasResourceProperties('AWS::SQS::Queue', { QueueName: 'CalaboucoOrdersQueue' });
+    template.hasResourceProperties('AWS::SNS::Topic', { TopicName: 'CalaboucoAlerts' });
+    template.hasResourceProperties('AWS::IAM::Policy', { PolicyName: 'CalaboucoBedrockInvokePolicy' });
+    template.hasResourceProperties('AWS::CloudFront::ResponseHeadersPolicy', {
+      ResponseHeadersPolicyConfig: { Name: 'CalaboucoSecurityHeaders' },
+    });
+    [
+      'CalaboucoDLQMessages', 'CalaboucoProcessOrderErrors', 'CalaboucoCreateOrderErrors',
+      'CalaboucoSemanticSearchErrors', 'CalaboucoChatRagErrors', 'CalaboucoApi5xx', 'CalaboucoChatRagInvocations',
+    ].forEach((AlarmName) => template.hasResourceProperties('AWS::CloudWatch::Alarm', { AlarmName }));
+  });
+
+  it('nenhuma string "-Desafio3" aparece no template legado', () => {
+    expect(JSON.stringify(template.toJSON())).not.toContain(SUFFIX);
+  });
+
+  it('mantém o parâmetro AllowedOrigin com o default atual', () => {
+    template.hasParameter('AllowedOrigin', { Type: 'String', Default: 'https://d3eiz2ykv9d06r.cloudfront.net' });
+  });
+
+  it('não tem STORE_URL, SENDER_EMAIL, parâmetro SenderEmail nem policy SES', () => {
+    const json = JSON.stringify(template.toJSON());
+    expect(json).not.toContain('STORE_URL');
+    expect(json).not.toContain('SENDER_EMAIL');
+    expect(json).not.toContain('"ses:');
+    expect((template.toJSON() as any).Parameters).not.toHaveProperty('SenderEmail');
+  });
+});
+
+describe('Desafio 3 — nomes com sufixo e isolamento', () => {
+  it('tabelas, event bus, filas e tópico levam o sufixo', () => {
+    d3Template.hasResourceProperties('AWS::DynamoDB::Table', { TableName: `CalaboucoProducts${SUFFIX}` });
+    d3Template.hasResourceProperties('AWS::DynamoDB::Table', { TableName: `CalaboucoOrders${SUFFIX}` });
+    d3Template.hasResourceProperties('AWS::Events::EventBus', { Name: `CalaboucoEventBus${SUFFIX}` });
+    d3Template.hasResourceProperties('AWS::SQS::Queue', { QueueName: `CalaboucoOrdersDLQ${SUFFIX}` });
+    d3Template.hasResourceProperties('AWS::SQS::Queue', { QueueName: `CalaboucoOrdersQueue${SUFFIX}` });
+    d3Template.hasResourceProperties('AWS::SNS::Topic', { TopicName: `CalaboucoAlerts${SUFFIX}` });
+  });
+
+  it('política Bedrock e ResponseHeadersPolicy levam o sufixo (nomes únicos na conta)', () => {
+    d3Template.hasResourceProperties('AWS::IAM::Policy', { PolicyName: `CalaboucoBedrockInvokePolicy${SUFFIX}` });
+    d3Template.hasResourceProperties('AWS::CloudFront::ResponseHeadersPolicy', {
+      ResponseHeadersPolicyConfig: { Name: `CalaboucoSecurityHeaders${SUFFIX}` },
+    });
+  });
+
+  it('os 7 alarmes levam o sufixo e o template tem exatamente 7', () => {
+    d3Template.resourceCountIs('AWS::CloudWatch::Alarm', 7);
+    [
+      'CalaboucoDLQMessages', 'CalaboucoProcessOrderErrors', 'CalaboucoCreateOrderErrors',
+      'CalaboucoSemanticSearchErrors', 'CalaboucoChatRagErrors', 'CalaboucoApi5xx', 'CalaboucoChatRagInvocations',
+    ].forEach((n) => d3Template.hasResourceProperties('AWS::CloudWatch::Alarm', { AlarmName: `${n}${SUFFIX}` }));
+  });
+
+  it('o conjunto de nomes físicos do Desafio 3 é disjunto do da InfraStack', () => {
+    const legacy = physicalNames(template);
+    const d3 = physicalNames(d3Template);
+    expect(legacy.size).toBeGreaterThanOrEqual(15);
+    expect(d3.size).toBe(legacy.size);
+    const common = [...d3].filter((n) => legacy.has(n));
+    expect(common).toEqual([]);
+  });
+
+  it('o GSI continua com o mesmo nome e ORDERS_GSI_NAME idem', () => {
+    d3Template.hasResourceProperties('AWS::DynamoDB::Table', {
+      GlobalSecondaryIndexes: Match.arrayWith([Match.objectLike({ IndexName: 'userEmail-createdAt-index' })]),
+    });
+    d3Template.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'getOrders.handler',
+      Environment: { Variables: { ORDERS_GSI_NAME: 'userEmail-createdAt-index' } },
+    });
+  });
+});
+
+describe('Desafio 3 — origem do site vem do CloudFront da própria stack', () => {
+  it('não cria o parâmetro AllowedOrigin', () => {
+    expect((d3Template.toJSON() as any).Parameters).not.toHaveProperty('AllowedOrigin');
+  });
+
+  it('CORS não contém o domínio antigo e referencia o DomainName da distribuição', () => {
+    const api: any = Object.values(d3Template.findResources('AWS::ApiGatewayV2::Api'))[0];
+    const origins = api.Properties.CorsConfiguration.AllowOrigins;
+    expect(JSON.stringify(d3Template.toJSON())).not.toContain('d3eiz2ykv9d06r');
+    expect(origins).toHaveLength(1);
+    const dist = Object.keys(d3Template.findResources('AWS::CloudFront::Distribution'))[0];
+    expect(origins[0]).toEqual({ 'Fn::Join': ['', ['https://', { 'Fn::GetAtt': [dist, 'DomainName'] }]] });
+  });
+
+  it('STORE_URL (https://<domínio CloudFront>, sem barra final) em chatRag e semanticSearch', () => {
+    const dist = Object.keys(d3Template.findResources('AWS::CloudFront::Distribution'))[0];
+    ['chatRag.handler', 'semanticSearch.handler'].forEach((h) => {
+      expect(lambdaByHandler(d3Template, h).Properties.Environment.Variables.STORE_URL).toEqual({
+        'Fn::Join': ['', ['https://', { 'Fn::GetAtt': [dist, 'DomainName'] }]],
+      });
+    });
+  });
+
+  it('STORE_URL não aparece nas demais Lambdas', () => {
+    ['getProducts.handler', 'createOrder.handler', 'processOrder.handler', 'getOrders.handler', 'autoConfirmUser.handler']
+      .forEach((h) => {
+        expect(lambdaByHandler(d3Template, h).Properties.Environment.Variables).not.toHaveProperty('STORE_URL');
+      });
+  });
+});
+
+describe('Desafio 3 — e-mail de entrega via SES', () => {
+  it('parâmetro SenderEmail sem default, com AllowedPattern', () => {
+    const p: any = (d3Template.toJSON() as any).Parameters.SenderEmail;
+    expect(p).toBeDefined();
+    expect(p.Type).toBe('String');
+    expect(p.Default).toBeUndefined();
+    expect(p.AllowedPattern).toBe('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+  });
+
+  it('SENDER_EMAIL só na processOrder', () => {
+    expect(lambdaByHandler(d3Template, 'processOrder.handler').Properties.Environment.Variables.SENDER_EMAIL)
+      .toEqual({ Ref: 'SenderEmail' });
+    ['getProducts.handler', 'createOrder.handler', 'getOrders.handler', 'autoConfirmUser.handler',
+      'chatRag.handler', 'semanticSearch.handler'].forEach((h) => {
+      expect(lambdaByHandler(d3Template, h).Properties.Environment.Variables).not.toHaveProperty('SENDER_EMAIL');
+    });
+  });
+
+  it('policy da processOrder: ses:SendEmail restrito por ses:FromAddress, sem SendRawEmail nem Resource "*"', () => {
+    const policies = d3Template.findResources('AWS::IAM::Policy');
+    const [, pol]: any = Object.entries(policies).find(([id]) => id.startsWith('ProcessOrderFnServiceRoleDefaultPolicy'));
+    const ses = pol.Properties.PolicyDocument.Statement.filter((s: any) => JSON.stringify(s.Action).includes('"ses:'));
+    expect(ses).toHaveLength(1);
+    expect(ses[0].Action).toBe('ses:SendEmail');
+    expect(ses[0].Effect).toBe('Allow');
+    expect(ses[0].Condition).toEqual({ StringEquals: { 'ses:FromAddress': { Ref: 'SenderEmail' } } });
+    expect(ses[0].Resource).not.toBe('*');
+    expect(JSON.stringify(ses[0].Resource)).toContain(':identity/*');
+    expect(JSON.stringify(d3Template.toJSON())).not.toContain('ses:SendRawEmail');
+    // Nenhuma outra policy concede SES.
+    Object.entries(policies).forEach(([id, p]: [string, any]) => {
+      if (!id.startsWith('ProcessOrderFnServiceRoleDefaultPolicy')) {
+        expect(JSON.stringify(p.Properties.PolicyDocument)).not.toContain('"ses:');
+      }
+    });
+  });
+});
+
+describe('Desafio 3 — proteções mantidas', () => {
+  it('throttling por rota 2/5 (chat) e 5/10 (search); default 50/100', () => {
+    d3Template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+      StageName: '$default',
+      DefaultRouteSettings: { ThrottlingRateLimit: 50, ThrottlingBurstLimit: 100 },
+      RouteSettings: {
+        'POST /chat': { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 },
+        'GET /search': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
+      },
+    });
+  });
+
+  it('concorrência reservada 3 em chatRag e semanticSearch', () => {
+    ['chatRag.handler', 'semanticSearch.handler'].forEach((h) => {
+      expect(lambdaByHandler(d3Template, h).Properties.ReservedConcurrentExecutions).toBe(3);
+    });
+  });
+
+  it('alarme 5xx usa a métrica 5xx do HTTP API', () => {
+    d3Template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: `CalaboucoApi5xx${SUFFIX}`,
+      MetricName: '5xx',
+      Namespace: 'AWS/ApiGateway',
+    });
+  });
+
+  it('1 budget sem BudgetName', () => {
+    d3Template.resourceCountIs('AWS::Budgets::Budget', 1);
+    const b: any = Object.values(d3Template.findResources('AWS::Budgets::Budget'))[0];
+    expect(b.Properties.Budget).not.toHaveProperty('BudgetName');
+  });
+
+  it('o asset do frontend não contém __tests__', () => {
+    const dirs = fs.readdirSync(assemblyDir)
+      .filter((d) => d.startsWith('asset.'))
+      .map((d) => path.join(assemblyDir, d))
+      .filter((d) => fs.statSync(d).isDirectory() && fs.existsSync(path.join(d, 'index.html')));
+    expect(dirs.length).toBeGreaterThanOrEqual(1);
+    dirs.forEach((d) => expect(fs.existsSync(path.join(d, '__tests__'))).toBe(false));
   });
 });
 

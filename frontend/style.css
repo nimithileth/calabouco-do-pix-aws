@@ -2379,3 +2379,252 @@ header h1::after {
 body.carrinho-aberto #chat-widget {
     display: none !important;
 }
+
+/* =========================================
+   CHECKOUT: MÍDIA DIGITAL x MÍDIA FÍSICA
+========================================= */
+.midia-grupo {
+    border: 1px solid var(--iron-border);
+    border-radius: 8px;
+    margin: 0 0 24px 0;
+    padding: 14px 16px 16px;
+    min-width: 0;
+}
+
+.midia-grupo legend {
+    font-family: 'Cinzel', Georgia, serif;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--torch-amber);
+    padding: 0 8px;
+}
+
+.midia-ajuda {
+    margin: 0 0 10px 0;
+    color: var(--text-muted);
+    font-size: 14px;
+}
+
+.midia-opcoes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.midia-opcao {
+    flex: 1 1 180px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--iron-border);
+    border-radius: 8px;
+    color: var(--text-main);
+    font-family: 'Cinzel', Georgia, serif;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.midia-opcao:hover,
+.midia-opcao:focus-within {
+    border-color: var(--torch-amber);
+}
+
+.midia-opcao input[type="radio"] {
+    accent-color: var(--torch-amber);
+    width: 18px;
+    height: 18px;
+    margin: 0;
+}
+
+.midia-resumo {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 14px 0 0 0;
+    padding: 10px 12px;
+    background: rgba(255, 158, 44, 0.08);
+    border: 1px solid var(--torch-amber);
+    border-radius: 6px;
+    color: var(--text-main);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.midia-resumo[hidden] {
+    display: none;
+}
+
+.midia-resumo #resumo-entrega-texto {
+    flex: 1 1 200px;
+    min-width: 0;
+}
+
+.btn-alterar-entrega {
+    background: transparent;
+    color: var(--torch-amber);
+    border: 1px solid var(--torch-amber);
+    border-radius: 6px;
+    padding: 6px 14px;
+    font-family: 'Cinzel', Georgia, serif;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.btn-alterar-entrega:hover {
+    background: rgba(255, 158, 44, 0.15);
+}
+
+.entrega-erro {
+    margin: 6px 0 0 0;
+    color: #ff6b6b;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.entrega-erro[hidden] {
+    display: none;
+}
+
+.midia-grupo > .entrega-erro {
+    margin-top: 12px;
+}
+
+.modal-entrega {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    box-sizing: border-box;
+    background: rgba(7, 8, 12, 0.85);
+    animation: entregaFundo 0.2s ease-out;
+}
+
+.modal-entrega[hidden] {
+    display: none;
+}
+
+.modal-entrega-caixa {
+    width: 100%;
+    max-width: 520px;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 24px;
+    background: var(--card-bg);
+    border: 2px solid var(--torch-amber);
+    border-radius: 10px;
+    color: var(--text-main);
+}
+
+.modal-entrega-caixa h2 {
+    margin: 0 0 6px 0;
+    color: var(--torch-amber);
+    font-family: 'Cinzel', Georgia, serif;
+    font-size: 22px;
+}
+
+.entrega-descricao {
+    margin: 0 0 18px 0;
+    color: var(--text-muted);
+    font-size: 14px;
+}
+
+.entrega-campo {
+    margin-bottom: 16px;
+}
+
+.entrega-campo input,
+.entrega-campo select {
+    width: 100%;
+    padding: 12px;
+    border-radius: 6px;
+    border: 1px solid var(--iron-border);
+    background: #0d0f15;
+    color: var(--text-main);
+    font-family: 'Lora', Georgia, serif;
+    font-size: 16px;
+    box-sizing: border-box;
+}
+
+.entrega-campo input:focus,
+.entrega-campo select:focus {
+    outline: 2px solid var(--torch-hover);
+    outline-offset: 1px;
+    border-color: var(--torch-amber);
+}
+
+.entrega-campo [aria-invalid="true"] {
+    border-color: #ff6b6b;
+}
+
+.entrega-acoes {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 8px;
+}
+
+.btn-entrega-cancelar,
+.btn-entrega-confirmar {
+    padding: 11px 20px;
+    border-radius: 6px;
+    font-family: 'Cinzel', Georgia, serif;
+    font-size: 15px;
+    font-weight: 800;
+}
+
+.btn-entrega-cancelar {
+    background: transparent;
+    color: var(--text-main);
+    border: 1px solid var(--iron-light);
+}
+
+.btn-entrega-cancelar:hover {
+    border-color: var(--torch-amber);
+}
+
+.btn-entrega-confirmar {
+    background: linear-gradient(180deg, var(--torch-hover) 0%, var(--torch-amber) 100%);
+    color: #0b0c10;
+    border: none;
+}
+
+.btn-entrega-confirmar:hover {
+    filter: brightness(1.08);
+}
+
+.btn-alterar-entrega:focus-visible,
+.btn-entrega-cancelar:focus-visible,
+.btn-entrega-confirmar:focus-visible,
+.midia-opcao input[type="radio"]:focus-visible {
+    outline: 2px solid var(--torch-hover);
+    outline-offset: 2px;
+}
+
+@keyframes entregaFundo {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (max-width: 400px) {
+    .modal-entrega-caixa {
+        padding: 16px;
+    }
+
+    .entrega-acoes button {
+        flex: 1 1 100%;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .modal-entrega {
+        animation: none;
+    }
+}

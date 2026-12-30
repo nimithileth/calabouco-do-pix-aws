@@ -1012,6 +1012,51 @@ describe('FE-09 — carrinho.html agrupa por ID + plano e normaliza quantidades'
   });
 });
 
+// ─── Helpers do checkout.html real: tipo de mídia + modal de entrega ─────────
+
+const doc = (dom) => dom.window.document;
+const porId = (dom, id) => doc(dom).getElementById(id);
+
+function escolherTipoMidia(dom, tipo) {
+  const radio = porId(dom, `midia-${tipo}`);
+  radio.checked = true;
+  radio.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+}
+
+function preencherCampo(dom, nome, valor) {
+  const campo = porId(dom, `entrega-${nome}`);
+  campo.value = valor;
+  campo.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+}
+
+const clicarConfirmarModal = (dom) => porId(dom, 'btn-entrega-confirmar').click();
+const clicarCancelarModal = (dom) => porId(dom, 'btn-entrega-cancelar').click();
+const modalAberto = (dom) => !porId(dom, 'modal-entrega').hidden;
+const teclar = (dom, key, alvo, extra = {}) => (alvo || doc(dom)).dispatchEvent(
+  new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...extra }),
+);
+
+const ENDERECO_OK = {
+  street: 'Rua das Flores, 100', complement: 'Apto 12', neighborhood: 'Centro',
+  city: 'São Paulo', state: 'SP', zipCode: '01234567',
+};
+
+function preencherEndereco(dom, e = ENDERECO_OK) {
+  Object.entries(e).forEach(([nome, valor]) => preencherCampo(dom, nome, valor));
+}
+
+function confirmarDigital(dom, email = 'ana@exemplo.com') {
+  escolherTipoMidia(dom, 'digital');
+  preencherCampo(dom, 'email', email);
+  clicarConfirmarModal(dom);
+}
+
+function confirmarFisica(dom, e = ENDERECO_OK) {
+  escolherTipoMidia(dom, 'physical');
+  preencherEndereco(dom, e);
+  clicarConfirmarModal(dom);
+}
+
 // ─── FE-11: checkout.html (página real) ───────────────────────────────────────
 
 describe('FE-11 — checkout.html normaliza quantidades e bloqueia mais de 200 unidades', () => {
@@ -1065,6 +1110,7 @@ describe('FE-11 — checkout.html normaliza quantidades e bloqueia mais de 200 u
         return { ok: true, status: 202, json: async () => ({ orderId: '<b>ord-1</b>', status: 'PENDENTE' }) };
       },
     });
+    confirmarDigital(dom); // o pedido só sai com tipo de mídia + destino confirmados
     await dom.window.eval('finalizarCompra({ preventDefault() {} })');
 
     expect(pedidos).toHaveLength(1);
@@ -1090,6 +1136,7 @@ describe('FE-11 — checkout.html normaliza quantidades e bloqueia mais de 200 u
         return { ok: false, status: 503, json: async () => ({ message: 'indisponível', orderId: 'o1' }) };
       },
     });
+    confirmarDigital(dom);
     await dom.window.eval('finalizarCompra({ preventDefault() {} })');
     await dom.window.eval('finalizarCompra({ preventDefault() {} })');
     expect(chaves).toHaveLength(2);
@@ -1230,5 +1277,462 @@ describe('FE-15 — login.html (código real) nunca mostra erro técnico do Cogn
       ok: false, status: 400, json: async () => ({ message: 'Incorrect username or password.' }),
     }));
     expect(texto).toBe('E-mail ou senha incorretos.');
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Mídia Digital x Mídia Física — checkout.html real (jsdom + scripts reais)
+// ═════════════════════════════════════════════════════════════════════════════
+
+describe('checkout.html — Mídia Digital x Mídia Física (código real)', () => {
+  const CARRINHO_CHECKOUT = [{ id: 1, nome: 'A', preco: 10, quantidade: 1 }];
+
+  async function abrirCheckout({ pedidos = [], status = 202 } = {}) {
+    const dom = abrirPaginaReal('checkout.html', {
+      storage: logado({ carrinhoCompras: JSON.stringify(CARRINHO_CHECKOUT) }),
+      fetchImpl: async (url, opts) => {
+        if (String(url).includes('config.json')) return { ok: true, status: 200, json: async () => ({ apiUrl: 'https://api.test' }) };
+        pedidos.push(JSON.parse(opts.body));
+        return { ok: status < 300, status, json: async () => ({ orderId: 'ord-1', status: 'PENDENTE' }) };
+      },
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    dom.__pedidos = pedidos;
+    return dom;
+  }
+  const enviar = (dom) => dom.window.eval('finalizarCompra({ preventDefault() {} })');
+  const entregaEmMemoria = (dom) => JSON.parse(dom.window.eval('JSON.stringify(dadosEntrega)'));
+  const resumo = (dom) => porId(dom, 'resumo-entrega');
+  const erroDe = (dom, nome) => porId(dom, `erro-entrega-${nome}`);
+
+  // ── Marcação e abertura do modal ──────────────────────────────────────────
+
+  it('grupo "Tipo de mídia" (fieldset/legend) com dois radios e NENHUM marcado por padrão', async () => {
+    const dom = await abrirCheckout();
+    const grupo = porId(dom, 'grupo-midia');
+    expect(grupo.tagName).toBe('FIELDSET');
+    expect(grupo.querySelector('legend').textContent).toBe('Tipo de mídia');
+    const rotulos = [...grupo.querySelectorAll('label')].map((l) => l.textContent.trim());
+    expect(rotulos).toEqual(['Mídia Digital', 'Mídia Física']);
+    expect(porId(dom, 'midia-digital').checked).toBe(false);
+    expect(porId(dom, 'midia-physical').checked).toBe(false);
+    expect(modalAberto(dom)).toBe(false);
+    expect(resumo(dom).hidden).toBe(true);
+  });
+
+  it('selecionar "Mídia Digital" abre o modal acessível e foca o campo de e-mail', async () => {
+    const dom = await abrirCheckout();
+    escolherTipoMidia(dom, 'digital');
+    expect(modalAberto(dom)).toBe(true);
+    const dialogo = porId(dom, 'dialogo-entrega');
+    expect(dialogo.getAttribute('role')).toBe('dialog');
+    expect(dialogo.getAttribute('aria-modal')).toBe('true');
+    expect(porId(dom, dialogo.getAttribute('aria-labelledby')).textContent).toBe('Entrega digital');
+    const email = porId(dom, 'entrega-email');
+    expect(email.type).toBe('email');
+    expect(email.getAttribute('autocomplete')).toBe('email');
+    expect(doc(dom).querySelector('label[for="entrega-email"]').textContent).toBe('E-mail para entrega das keys');
+    expect(doc(dom).activeElement).toBe(email);
+    expect(porId(dom, 'btn-entrega-confirmar').textContent).toBe('Confirmar');
+    expect(porId(dom, 'btn-entrega-cancelar').textContent).toBe('Cancelar');
+  });
+
+  // ── Digital: validação e confirmação ──────────────────────────────────────
+
+  it.each(['', 'sem-arroba', 'a@b', 'a@b.c', 'a b@c.com', `${'a'.repeat(250)}@b.com`])(
+    'e-mail inválido (%j): mostra erro inline, não confirma e mantém o modal',
+    async (invalido) => {
+      const dom = await abrirCheckout();
+      escolherTipoMidia(dom, 'digital');
+      preencherCampo(dom, 'email', invalido);
+      clicarConfirmarModal(dom);
+      expect(modalAberto(dom)).toBe(true);
+      expect(erroDe(dom, 'email').hidden).toBe(false);
+      expect(erroDe(dom, 'email').textContent).toMatch(/e-mail/i);
+      expect(porId(dom, 'entrega-email').getAttribute('aria-invalid')).toBe('true');
+      expect(doc(dom).activeElement).toBe(porId(dom, 'entrega-email'));
+      expect(entregaEmMemoria(dom)).toBeNull();
+      expect(resumo(dom).hidden).toBe(true);
+    },
+  );
+
+  it('e-mail válido: normaliza, fecha o modal, marca o radio, devolve o foco e mostra o resumo', async () => {
+    const dom = await abrirCheckout();
+    confirmarDigital(dom, '  Ana@Exemplo.COM ');
+    expect(modalAberto(dom)).toBe(false);
+    expect(porId(dom, 'midia-digital').checked).toBe(true);
+    expect(doc(dom).activeElement).toBe(porId(dom, 'midia-digital'));
+    expect(resumo(dom).hidden).toBe(false);
+    expect(porId(dom, 'resumo-entrega-texto').textContent).toBe('Entrega digital: as keys serão enviadas para ana@exemplo.com');
+    expect(resumo(dom).querySelector('button').textContent).toBe('Alterar');
+    expect(entregaEmMemoria(dom)).toEqual({ deliveryType: 'digital', deliveryEmail: 'ana@exemplo.com' });
+  });
+
+  // ── Física: validação por campo ───────────────────────────────────────────
+
+  it('"Mídia Física" monta os campos com label, autocomplete e select de 27 UFs', async () => {
+    const dom = await abrirCheckout();
+    escolherTipoMidia(dom, 'physical');
+    const esperado = {
+      street: 'address-line1', complement: 'address-line2', neighborhood: 'address-level3',
+      city: 'address-level2', state: 'address-level1', zipCode: 'postal-code',
+    };
+    Object.entries(esperado).forEach(([nome, auto]) => {
+      expect(porId(dom, `entrega-${nome}`).getAttribute('autocomplete')).toBe(auto);
+      expect(doc(dom).querySelector(`label[for="entrega-${nome}"]`)).not.toBeNull();
+    });
+    const rotulos = ['Rua e número', 'Complemento (opcional)', 'Bairro', 'Cidade', 'Estado', 'CEP'];
+    expect([...doc(dom).querySelectorAll('#campos-entrega label')].map((l) => l.textContent)).toEqual(rotulos);
+    const uf = porId(dom, 'entrega-state');
+    expect(uf.tagName).toBe('SELECT');
+    expect([...uf.options].slice(1).map((o) => o.value)).toEqual(
+      'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '),
+    );
+    expect(doc(dom).activeElement).toBe(porId(dom, 'entrega-street'));
+  });
+
+  it('formulário físico vazio: erro em cada campo obrigatório (menos o complemento) e foco no primeiro', async () => {
+    const dom = await abrirCheckout();
+    escolherTipoMidia(dom, 'physical');
+    clicarConfirmarModal(dom);
+    expect(modalAberto(dom)).toBe(true);
+    ['street', 'neighborhood', 'city', 'state', 'zipCode'].forEach((nome) => {
+      expect(erroDe(dom, nome).hidden).toBe(false);
+      expect(erroDe(dom, nome).textContent.length).toBeGreaterThan(5);
+      expect(porId(dom, `entrega-${nome}`).getAttribute('aria-invalid')).toBe('true');
+    });
+    expect(erroDe(dom, 'complement').hidden).toBe(true);
+    expect(doc(dom).activeElement).toBe(porId(dom, 'entrega-street'));
+    expect(entregaEmMemoria(dom)).toBeNull();
+  });
+
+  it('foco vai para o PRIMEIRO campo inválido (não necessariamente o primeiro do formulário)', async () => {
+    const dom = await abrirCheckout();
+    escolherTipoMidia(dom, 'physical');
+    preencherEndereco(dom, { ...ENDERECO_OK, city: 'X', zipCode: '123' });
+    clicarConfirmarModal(dom);
+    expect(doc(dom).activeElement).toBe(porId(dom, 'entrega-city'));
+    expect(erroDe(dom, 'city').hidden).toBe(false);
+    expect(erroDe(dom, 'zipCode').hidden).toBe(false);
+    expect(erroDe(dom, 'street').hidden).toBe(true);
+  });
+
+  it.each([
+    ['street curta', 'street', 'ab'],
+    ['street longa', 'street', 'x'.repeat(121)],
+    ['complemento longo', 'complement', 'x'.repeat(61)],
+    ['bairro curto', 'neighborhood', 'a'],
+    ['cidade curta', 'city', ' a '],
+    ['UF fora da lista', 'state', 'XX'],
+    ['CEP com poucos dígitos', 'zipCode', '1234-567'],
+  ])('campo inválido: %s', async (_rotulo, nome, valor) => {
+    const dom = await abrirCheckout();
+    escolherTipoMidia(dom, 'physical');
+    preencherEndereco(dom, { ...ENDERECO_OK, [nome]: valor });
+    clicarConfirmarModal(dom);
+    expect(modalAberto(dom)).toBe(true);
+    expect(erroDe(dom, nome).hidden).toBe(false);
+    expect(entregaEmMemoria(dom)).toBeNull();
+  });
+
+  it('CEP: máscara 12345-678 enquanto digita e só 8 dígitos', async () => {
+    const dom = await abrirCheckout();
+    escolherTipoMidia(dom, 'physical');
+    preencherCampo(dom, 'zipCode', '0123a4567899');
+    expect(porId(dom, 'entrega-zipCode').value).toBe('01234-567');
+  });
+
+  it('endereço válido com complemento vazio: confirma, fecha e mostra o endereço em uma linha', async () => {
+    const dom = await abrirCheckout();
+    confirmarFisica(dom, { ...ENDERECO_OK, complement: '' });
+    expect(modalAberto(dom)).toBe(false);
+    expect(porId(dom, 'midia-physical').checked).toBe(true);
+    expect(doc(dom).activeElement).toBe(porId(dom, 'midia-physical'));
+    expect(porId(dom, 'resumo-entrega-texto').textContent).toBe(
+      'Entrega física: Rua das Flores, 100 - Centro, São Paulo/SP - CEP 01234-567',
+    );
+    expect(entregaEmMemoria(dom).shippingAddress).toEqual({
+      street: 'Rua das Flores, 100', complement: '', neighborhood: 'Centro',
+      city: 'São Paulo', state: 'SP', zipCode: '01234-567',
+    });
+  });
+
+  it('endereço com complemento aparece no resumo', async () => {
+    const dom = await abrirCheckout();
+    confirmarFisica(dom);
+    expect(porId(dom, 'resumo-entrega-texto').textContent).toBe(
+      'Entrega física: Rua das Flores, 100, Apto 12 - Centro, São Paulo/SP - CEP 01234-567',
+    );
+  });
+
+  // ── Cancelar, Escape, backdrop, Alterar, troca de tipo ────────────────────
+
+  it('Cancelar sem dados confirmados: modal fecha, nenhum radio fica marcado e o foco volta ao radio', async () => {
+    const dom = await abrirCheckout();
+    escolherTipoMidia(dom, 'digital');
+    preencherCampo(dom, 'email', 'ana@exemplo.com');
+    clicarCancelarModal(dom);
+    expect(modalAberto(dom)).toBe(false);
+    expect(porId(dom, 'midia-digital').checked).toBe(false);
+    expect(porId(dom, 'midia-physical').checked).toBe(false);
+    expect(doc(dom).activeElement).toBe(porId(dom, 'midia-digital'));
+    expect(entregaEmMemoria(dom)).toBeNull();
+    expect(resumo(dom).hidden).toBe(true);
+  });
+
+  it('Escape cancela e devolve o foco ao radio', async () => {
+    const dom = await abrirCheckout();
+    escolherTipoMidia(dom, 'physical');
+    teclar(dom, 'Escape', porId(dom, 'entrega-street'));
+    expect(modalAberto(dom)).toBe(false);
+    expect(porId(dom, 'midia-physical').checked).toBe(false);
+    expect(doc(dom).activeElement).toBe(porId(dom, 'midia-physical'));
+  });
+
+  it('clique no fundo escuro cancela; clique dentro da caixa não', async () => {
+    const dom = await abrirCheckout();
+    escolherTipoMidia(dom, 'digital');
+    porId(dom, 'dialogo-entrega').click();
+    expect(modalAberto(dom)).toBe(true);
+    porId(dom, 'modal-entrega').click();
+    expect(modalAberto(dom)).toBe(false);
+    expect(porId(dom, 'midia-digital').checked).toBe(false);
+  });
+
+  it('Tab/Shift+Tab ficam presos dentro do diálogo', async () => {
+    const dom = await abrirCheckout();
+    escolherTipoMidia(dom, 'digital');
+    porId(dom, 'btn-entrega-confirmar').focus();
+    teclar(dom, 'Tab', porId(dom, 'btn-entrega-confirmar'));
+    expect(doc(dom).activeElement).toBe(porId(dom, 'entrega-email'));
+    teclar(dom, 'Tab', porId(dom, 'entrega-email'), { shiftKey: true });
+    expect(doc(dom).activeElement).toBe(porId(dom, 'btn-entrega-confirmar'));
+  });
+
+  it('cancelar a troca de tipo restaura o radio e o destino já confirmados', async () => {
+    const dom = await abrirCheckout();
+    confirmarDigital(dom);
+    escolherTipoMidia(dom, 'physical');
+    expect(modalAberto(dom)).toBe(true);
+    clicarCancelarModal(dom);
+    expect(porId(dom, 'midia-digital').checked).toBe(true);
+    expect(porId(dom, 'midia-physical').checked).toBe(false);
+    expect(entregaEmMemoria(dom)).toEqual({ deliveryType: 'digital', deliveryEmail: 'ana@exemplo.com' });
+    expect(porId(dom, 'resumo-entrega-texto').textContent).toContain('ana@exemplo.com');
+  });
+
+  it('"Alterar" reabre o modal já preenchido (digital e física)', async () => {
+    const dom = await abrirCheckout();
+    confirmarDigital(dom);
+    resumo(dom).querySelector('button').click();
+    expect(modalAberto(dom)).toBe(true);
+    expect(porId(dom, 'entrega-email').value).toBe('ana@exemplo.com');
+    preencherCampo(dom, 'email', 'novo@exemplo.com');
+    clicarConfirmarModal(dom);
+    expect(porId(dom, 'resumo-entrega-texto').textContent).toContain('novo@exemplo.com');
+
+    confirmarFisica(dom);
+    resumo(dom).querySelector('button').click();
+    expect(porId(dom, 'entrega-street').value).toBe('Rua das Flores, 100');
+    expect(porId(dom, 'entrega-complement').value).toBe('Apto 12');
+    expect(porId(dom, 'entrega-state').value).toBe('SP');
+    expect(porId(dom, 'entrega-zipCode').value).toBe('01234-567');
+  });
+
+  it('trocar de tipo apaga os dados do tipo anterior', async () => {
+    const dom = await abrirCheckout();
+    confirmarDigital(dom);
+    confirmarFisica(dom);
+    expect(entregaEmMemoria(dom)).not.toHaveProperty('deliveryEmail');
+    expect(porId(dom, 'midia-digital').checked).toBe(false);
+    expect(porId(dom, 'resumo-entrega-texto').textContent).not.toContain('ana@exemplo.com');
+    // voltar ao digital: o campo vem vazio e, ao confirmar, o endereço some
+    escolherTipoMidia(dom, 'digital');
+    expect(porId(dom, 'entrega-email').value).toBe('');
+    preencherCampo(dom, 'email', 'outra@exemplo.com');
+    clicarConfirmarModal(dom);
+    expect(entregaEmMemoria(dom)).toEqual({ deliveryType: 'digital', deliveryEmail: 'outra@exemplo.com' });
+    escolherTipoMidia(dom, 'physical');
+    expect(porId(dom, 'entrega-street').value).toBe('');
+  });
+
+  // ── Envio ─────────────────────────────────────────────────────────────────
+
+  it('sem tipo/dados: Confirmar Pagamento não chama o fetch, avisa (role=alert) e foca o grupo', async () => {
+    const pedidos = [];
+    const dom = await abrirCheckout({ pedidos });
+    const antes = dom.window.sessionStorage.length;
+    await enviar(dom);
+    expect(pedidos).toEqual([]);
+    const aviso = porId(dom, 'aviso-entrega');
+    expect(aviso.getAttribute('role')).toBe('alert');
+    expect(aviso.hidden).toBe(false);
+    expect(aviso.textContent).toMatch(/Escolha o tipo de mídia/);
+    expect(doc(dom).activeElement).toBe(porId(dom, 'midia-digital'));
+    expect(dom.window.sessionStorage.length).toBe(antes);
+    expect(porId(dom, 'btn-confirmar').disabled).toBe(false);
+  });
+
+  it('o aviso some depois de confirmar o destino', async () => {
+    const dom = await abrirCheckout();
+    await enviar(dom);
+    confirmarDigital(dom);
+    expect(porId(dom, 'aviso-entrega').hidden).toBe(true);
+  });
+
+  it('digital: o body leva deliveryType + deliveryEmail (sem shippingAddress) e a chave UUID', async () => {
+    const dom = await abrirCheckout();
+    confirmarDigital(dom);
+    await enviar(dom);
+    expect(dom.__pedidos).toHaveLength(1);
+    const body = dom.__pedidos[0];
+    expect(body).toMatchObject({ deliveryType: 'digital', deliveryEmail: 'ana@exemplo.com', metodoPagamento: 'cartao' });
+    expect(body).not.toHaveProperty('shippingAddress');
+    expect(body.idempotencyKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    const modal = porId(dom, 'modal-sucesso-cartao');
+    expect(modal.classList.contains('ativo')).toBe(true);
+    expect(modal.textContent).toContain('Protocolo: ord-1');
+    expect(modal.textContent).toContain('As keys serão enviadas para ana@exemplo.com.');
+  });
+
+  it('física + PIX: o body leva deliveryType + shippingAddress (sem deliveryEmail) e o modal PIX mostra o endereço', async () => {
+    const dom = await abrirCheckout();
+    porId(dom, 'metodo-pix').checked = true;
+    confirmarFisica(dom);
+    await enviar(dom);
+    const body = dom.__pedidos[0];
+    expect(body.metodoPagamento).toBe('pix');
+    expect(body.deliveryType).toBe('physical');
+    expect(body.shippingAddress).toEqual({
+      street: 'Rua das Flores, 100', complement: 'Apto 12', neighborhood: 'Centro',
+      city: 'São Paulo', state: 'SP', zipCode: '01234-567',
+    });
+    expect(body).not.toHaveProperty('deliveryEmail');
+    const modal = porId(dom, 'modal-sucesso-pix');
+    expect(modal.textContent).toContain(
+      'Os produtos serão enviados para: Rua das Flores, 100, Apto 12 - Centro, São Paulo/SP - CEP 01234-567.',
+    );
+  });
+
+  it('mudar o e-mail muda a chave; repetir os mesmos dados após 503 reaproveita a chave', async () => {
+    const dom = await abrirCheckout({ status: 503 });
+    confirmarDigital(dom, 'a@exemplo.com');
+    await enviar(dom);
+    await enviar(dom);
+    expect(dom.__pedidos[1].idempotencyKey).toBe(dom.__pedidos[0].idempotencyKey);
+    resumo(dom).querySelector('button').click();
+    preencherCampo(dom, 'email', 'b@exemplo.com');
+    clicarConfirmarModal(dom);
+    await enviar(dom);
+    expect(dom.__pedidos[2].idempotencyKey).not.toBe(dom.__pedidos[0].idempotencyKey);
+  });
+
+  it('os dados de entrega (PII) nunca vão para localStorage/sessionStorage', async () => {
+    const dom = await abrirCheckout({ status: 503 });
+    confirmarFisica(dom);
+    await enviar(dom);
+    const guardado = [dom.window.localStorage, dom.window.sessionStorage].map((s) => {
+      const todos = [];
+      for (let i = 0; i < s.length; i++) todos.push(`${s.key(i)}=${s.getItem(s.key(i))}`);
+      return todos.join('\n');
+    }).join('\n');
+    expect(guardado).not.toContain('Rua das Flores');
+    expect(guardado).not.toContain('01234-567');
+    expect(guardado).not.toContain('Centro');
+  });
+
+  // ── Segurança de renderização ─────────────────────────────────────────────
+
+  describe('XSS: texto digitado nunca vira HTML', () => {
+    const IMG = '<img src=x onerror="window.__xss=1">';
+    const SCRIPT = '"><script>window.__xss=1</script>';
+    const contar = (dom) => ({
+      img: doc(dom).querySelectorAll('img').length,
+      script: doc(dom).querySelectorAll('script').length,
+      todos: doc(dom).querySelectorAll('*').length,
+    });
+
+    it.each([IMG, SCRIPT])('endereço (rua, complemento, bairro, cidade) com %s', async (payload) => {
+      const dom = await abrirCheckout();
+      const antes = contar(dom);
+      const e = { ...ENDERECO_OK, street: `Rua ${payload}`, complement: payload, neighborhood: payload, city: payload };
+      confirmarFisica(dom, e);
+      const linha = `Rua ${payload}, ${payload} - ${payload}, ${payload}/SP - CEP 01234-567`;
+      expect(porId(dom, 'resumo-entrega-texto').textContent).toBe(`Entrega física: ${linha}`);
+      await enviar(dom);
+
+      expect(dom.window.__xss).toBeUndefined();
+      expect(dom.__pedidos[0].shippingAddress).toMatchObject({
+        street: `Rua ${payload}`, complement: payload, neighborhood: payload, city: payload,
+      });
+      const modal = porId(dom, 'modal-sucesso-cartao');
+      expect(modal.textContent).toContain(`Os produtos serão enviados para: ${linha}.`);
+      expect(modal.querySelector('img, script')).toBeNull();
+      expect(doc(dom).querySelectorAll('img').length).toBe(antes.img);
+      expect(doc(dom).querySelectorAll('script').length).toBe(antes.script);
+    });
+
+    it.each([
+      ['img sem espaços', '<img/src=x/onerror=window.__xss=1>@a.com'],
+      ['script', `${SCRIPT}@a.com`],
+    ])('e-mail com %s (formato aceito pela regex)', async (_rotulo, email) => {
+      const dom = await abrirCheckout();
+      const antes = contar(dom);
+      confirmarDigital(dom, email);
+      expect(entregaEmMemoria(dom)).not.toBeNull(); // passou na validação, então é o caso que importa
+      expect(porId(dom, 'resumo-entrega-texto').textContent).toBe(`Entrega digital: as keys serão enviadas para ${email.toLowerCase()}`);
+      await enviar(dom);
+
+      expect(dom.window.__xss).toBeUndefined();
+      expect(dom.__pedidos[0].deliveryEmail).toBe(email.toLowerCase());
+      expect(porId(dom, 'modal-sucesso-cartao').textContent).toContain(`As keys serão enviadas para ${email.toLowerCase()}.`);
+      expect(doc(dom).querySelectorAll('img').length).toBe(antes.img);
+      expect(doc(dom).querySelectorAll('script').length).toBe(antes.script);
+    });
+
+    it('e-mail com HTML e espaços é recusado (e o texto fica só no value do campo)', async () => {
+      const dom = await abrirCheckout();
+      const antes = contar(dom);
+      escolherTipoMidia(dom, 'digital');
+      preencherCampo(dom, 'email', IMG);
+      clicarConfirmarModal(dom);
+      expect(erroDe(dom, 'email').hidden).toBe(false);
+      expect(erroDe(dom, 'email').textContent).not.toContain('<img');
+      expect(doc(dom).querySelectorAll('img').length).toBe(antes.img);
+    });
+
+    it('"Alterar" reabre com o payload como value, sem criar elementos', async () => {
+      const dom = await abrirCheckout();
+      confirmarFisica(dom, { ...ENDERECO_OK, street: `Rua ${IMG}` });
+      const antes = doc(dom).querySelectorAll('img').length;
+      resumo(dom).querySelector('button').click();
+      expect(porId(dom, 'entrega-street').value).toBe(`Rua ${IMG}`);
+      expect(doc(dom).querySelectorAll('img').length).toBe(antes);
+    });
+  });
+
+  // ── Estático: o código novo não usa APIs de HTML em string ─────────────────
+
+  describe('código novo do checkout.html não monta HTML em string', () => {
+    const html = ler('checkout.html');
+    const bloco = (ini, fim) => html.slice(html.indexOf(ini), html.indexOf(fim));
+    const trechos = {
+      'Entrega (dados)': bloco('// ── Entrega (dados): início', '// ── Entrega (dados): fim'),
+      'Entrega (UI)': bloco('// ── Entrega (UI): início', '// ── Entrega (UI): fim'),
+      finalizarCompra: html.slice(html.indexOf('async function finalizarCompra'), html.indexOf('// ── Entrega (UI): início')),
+    };
+
+    it.each(Object.keys(trechos))('%s existe e é não vazio', (nome) => {
+      expect(trechos[nome].length).toBeGreaterThan(200);
+    });
+
+    it.each(Object.keys(trechos))('%s: sem innerHTML, insertAdjacentHTML, outerHTML nem document.write', (nome) => {
+      expect(trechos[nome]).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML|document\.write/);
+    });
+
+    it('os blocos de entrega não tocam em localStorage/sessionStorage', () => {
+      expect(trechos['Entrega (dados)']).not.toMatch(/localStorage|sessionStorage/);
+      expect(trechos['Entrega (UI)']).not.toMatch(/localStorage|sessionStorage/);
+    });
   });
 });

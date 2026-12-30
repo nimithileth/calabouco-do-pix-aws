@@ -38,6 +38,8 @@ function getEmbeddings() {
 const bedrockClient = new BedrockRuntimeClient({ region: process.env.AWS_REGION || "us-east-1" });
 const EMBED_MODEL = process.env.EMBED_MODEL_ID || "amazon.titan-embed-text-v2:0";
 const TOP_K = 5;
+// Domínio da loja configurável (o site do Desafio 3 usa outro domínio). Sem barra final.
+const STORE_URL = (process.env.STORE_URL || "https://d3eiz2ykv9d06r.cloudfront.net").replace(/\/$/, "");
 const THRESHOLD = 0.25; // similaridade mínima para não trazer lixo
 
 /** Calcula similaridade de cosseno entre dois vetores. */
@@ -112,7 +114,7 @@ export const handler = async (event) => {
                 imagem: entry.imagem,
                 categoria: entry.categoria,
                 tags: entry.tags || [],
-                url: `https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=${entry.id}`,
+                url: `${STORE_URL}/produto.html?id=${entry.id}`,
                 score: cosineSimilarity(queryVec, entry.embedding),
             }))
             .filter((e) => e.score >= THRESHOLD)

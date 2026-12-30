@@ -42,6 +42,8 @@ const makeEvent = (bodyOverride = {}, email = EMAIL) => ({
   body: JSON.stringify({
     itens: [{ id: 1, quantidade: 1 }],
     metodoPagamento: 'cartao',
+    deliveryType: 'digital',
+    deliveryEmail: 'entrega@calabouco.com',
     ...bodyOverride,
   }),
   requestContext: { authorizer: { jwt: { claims: { email } } } },

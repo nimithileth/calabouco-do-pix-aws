@@ -27,7 +27,8 @@ const SEMANTIC_THRESHOLD  = 0.20;  // limiar para incluir na busca semântica
 const SOURCES_THRESHOLD   = 0.30;  // limiar para exibir cards de sugestão ao utilizador
 const TOP_K = 5;
 
-const STORE_URL = "https://d3eiz2ykv9d06r.cloudfront.net";
+// Domínio da loja configurável (o site do Desafio 3 usa outro domínio). Sem barra final.
+const STORE_URL = (process.env.STORE_URL || "https://d3eiz2ykv9d06r.cloudfront.net").replace(/\/$/, "");
 
 // Resíduos de ID interno no texto do modelo. Só casa o padrão real, com fronteira de palavra:
 //  - entre parênteses, separador opcional: "(id=4)", "(ID: 18)", "(id 4)"
@@ -211,8 +212,8 @@ ${priceNote ? `╔════════════════════�
 3. NUNCA escreva IDs internos (como "id=4" ou "(id=18)") no texto visível ao utilizador.
    O ID só pode aparecer dentro de URLs de produto no formato /produto.html?id=N.
 4. Para links de produto, use SEMPRE o formato Markdown clicável:
-   [Nome do Jogo](https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=<id>)
-   ou [Clique aqui para abrir Nome do Jogo](https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=<id>).
+   [Nome do Jogo](${STORE_URL}/produto.html?id=<id>)
+   ou [Clique aqui para abrir Nome do Jogo](${STORE_URL}/produto.html?id=<id>).
    NUNCA cole uma URL solta sem texto de link Markdown — isso é proibido.
 5. Pagamento: Cartão (preço cheio) ou PIX (5% de desconto). Nenhum outro desconto existe.
 6. Se perguntar sobre jogo fora do catálogo: "Não temos esse título no Calabouço. Posso sugerir [2–3 similares dos 20]."

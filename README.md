@@ -166,6 +166,81 @@ O fallback de `dungeon-extras.js` para jogo sem cadastro mostra "Sem nota" e a f
 
 ---
 
+## Desafio 3 — Concierge (branch `desafio-3-concierge`)
+
+O Desafio 3 vive numa branch própria e num **site separado**, que roda ao mesmo tempo que o dos Desafios 1 e 2. A `main` e a stack `InfraStack` ficam como estão.
+
+| | Desafios 1 e 2 (`main`) | Desafio 3 (`desafio-3-concierge`) |
+|---|---|---|
+| Stack CDK | `InfraStack` | `CalaboucoDoPix-Desafio3` |
+| Tabelas | `CalaboucoProducts`, `CalaboucoOrders` | `CalaboucoProducts-Desafio3`, `CalaboucoOrders-Desafio3` |
+| Site e API | CloudFront e API Gateway próprios | outro CloudFront e outra API, gerados no deploy |
+| Login | User Pool próprio | outro User Pool (é preciso criar a conta de novo) |
+
+### Isolamento entre as duas stacks
+
+`infra/bin/infra.ts` instancia a mesma classe duas vezes. A segunda recebe três propriedades que a primeira não usa, então o template da `InfraStack` não muda (comparei o template antes e depois: só mudam os hashes dos assets):
+
+- `nameSuffix: '-Desafio3'`: todo nome físico fixo ganha o sufixo (2 tabelas, EventBus, 2 filas, tópico SNS, política IAM do Bedrock, política de headers do CloudFront e os 7 alarmes). Sem isso as duas stacks colidiriam, e no caso do SNS e dos alarmes uma stack **sobrescreveria** a outra sem dar erro.
+- `siteOriginFromDistribution: true`: o CORS e os links do Oráculo e da busca (`STORE_URL`) apontam para o CloudFront da própria stack. O domínio só existe depois do deploy, então não há parâmetro `AllowedOrigin` nessa stack, e o CORS nunca é `*`.
+- `deliveryEmail: true`: cria o parâmetro `SenderEmail` e dá ao `processOrder` a permissão de enviar e-mail pelo SES.
+
+### Mídia Digital e Mídia Física
+
+No checkout, antes de confirmar o pagamento, a pessoa escolhe o tipo de mídia. A escolha abre um modal:
+
+- **Mídia Digital:** pede o e-mail de entrega. O processamento gera uma key `XXXX-XXXX-XXXX` por unidade comprada e envia um e-mail agradecendo e entregando as keys.
+- **Mídia Física:** pede rua e número, complemento (opcional), bairro, cidade, UF e CEP. O processamento não gera keys e envia um e-mail agradecendo e informando que os produtos vão para o endereço.
+
+`POST /orders` passa a exigir `deliveryType` (`"digital"` ou `"physical"`) com `deliveryEmail` ou `shippingAddress`, além da `idempotencyKey`. O servidor valida e normaliza tudo (e-mail, UF entre as 27, CEP em `12345-678`, só os 6 campos do endereço são gravados) e responde 400 se faltar algo. A validação fica em `backend/delivery.mjs`.
+
+O modal e os campos são montados com `createElement` e `textContent`, sem `innerHTML` com dado digitado. O destino fica só em memória e nunca vai para o `localStorage` nem para o `sessionStorage`. A chave de idempotência muda se o tipo ou os dados de entrega mudarem.
+
+### E-mail pelo Amazon SES
+
+O envio é de melhor esforço e acontece **depois** que o pedido foi confirmado. Falha do SES (conta em sandbox, remetente ou destinatário não verificado, throttling) não derruba o pedido nem manda a mensagem para a DLQ:
+
+- o pedido grava `emailStatus: "sent"` quando o SES aceitou o envio, ou `"simulated_or_failed"` em qualquer outro caso;
+- no caso de falha, o conteúdo do e-mail vai para o CloudWatch Logs para conferência, com o destinatário mascarado (`a***@dominio.com`) e o endereço de entrega omitido (só cidade e UF). As keys aparecem no log porque são mock;
+- mensagem duplicada do SQS não reenvia e-mail.
+
+A permissão IAM é só `ses:SendEmail`, limitada às identidades da conta e à condição `ses:FromAddress` igual ao `SenderEmail`.
+
+### Como subir (rodar no CMD, com as credenciais SSO)
+
+Antes do primeiro deploy, no SES da região `us-east-1`, verifique o e-mail remetente. Em sandbox, verifique também os e-mails que vão receber (o do comprador no caso físico, o de entrega no digital).
+
+```
+cd infra
+npx cdk deploy CalaboucoDoPix-Desafio3 --require-approval never ^
+  --parameters CalaboucoDoPix-Desafio3:SenderEmail=remetente-verificado@seudominio.com ^
+  --parameters CalaboucoDoPix-Desafio3:AlertEmail=seu@email.com ^
+  --parameters CalaboucoDoPix-Desafio3:MonthlyBudgetUSD=10 ^
+  --parameters CalaboucoDoPix-Desafio3:BedrockModelId=amazon.nova-micro-v1:0
+```
+
+- Passe sempre o nome da stack. `cdk deploy` sem nome tentaria publicar as duas, inclusive a `InfraStack`.
+- `SenderEmail` não tem valor padrão e precisa ser exatamente o e-mail verificado no SES.
+- Se o deploy falhar por limite de concorrência reservada da conta, acrescente `-c aiReservedConcurrency=off`.
+
+Depois do deploy, a tabela de produtos da stack nova está vazia. Carregue o catálogo (no CMD, na pasta `scripts`):
+
+```
+cd ..\scripts
+set PRODUCTS_TABLE=CalaboucoProducts-Desafio3
+node seed.mjs
+```
+
+O deploy imprime `ApiEndpointURL` e `LojaPublicaURL`, que é o endereço do site novo.
+
+### Limitações conhecidas
+
+- O e-mail de entrega é digitado pela pessoa. Com o cadastro aberto e o auto-confirm ligado, qualquer um pode pedir que o SES envie uma mensagem para um endereço qualquer. Em sandbox isso só alcança endereços verificados. Em produção seria preciso verificar o e-mail e limitar o volume.
+- `sitemap.xml`, `robots.txt`, `llms.txt`, o JSON-LD e as metatags do `index.html` ainda citam o domínio do Desafio 2. Isso não afeta o funcionamento do site novo.
+- Não há pagamento real: PIX e cartão são simulados.
+
+---
+
 ## ⚖️ Decisões de trade-off (ambiente de portfólio/demo)
 
 Estas escolhas são deliberadas para facilitar iteração e limpeza; seria necessário ajustá-las em produção real.
@@ -269,10 +344,11 @@ calabouco-do-pix-aws/
 ├── backend/                    # Lambdas Node.js (.mjs)
 │   ├── autoConfirmUser.mjs     # preSignUp trigger, controlado por ALLOW_AUTO_CONFIRM
 │   ├── chatRag.mjs             # POST /chat — Bedrock RAG + anti-alucinação
+│   ├── delivery.mjs            # Desafio 3: valida mídia digital/física, gera key XXXX-XXXX-XXXX, monta e-mails
 │   ├── createOrder.mjs         # POST /orders — preço server-side em centavos, limites, idempotência, 503 se o EventBridge falhar
 │   ├── getOrders.mjs           # GET /orders (paginado) e /orders/{id} — JWT, log sanitizado
 │   ├── getProducts.mjs         # GET /products
-│   ├── processOrder.mjs        # Consumidor SQS — batch loop + idempotência
+│   ├── processOrder.mjs        # Consumidor SQS — batch loop + idempotência + keys e e-mail (SES) por tipo de mídia
 │   ├── semanticSearch.mjs      # GET /search — embeddings + cosseno
 │   ├── package.json
 │   ├── data/
@@ -314,7 +390,7 @@ calabouco-do-pix-aws/
 ├── infra/                      # IaC AWS CDK (TypeScript)
 │   ├── bin/infra.ts
 │   ├── lib/infra-stack.ts      # IAM Bedrock por ARN, throttling por rota, concorrência reservada, PITR, timeouts
-│   ├── test/infra.test.ts      # 76 testes
+│   ├── test/infra.test.ts      # 97 testes
 │   └── package.json
 ├── scripts/                    # Scripts offline/batch
 │   ├── enrich-catalog.mjs      # Enriquece catálogo com Bedrock Nova Micro
@@ -360,7 +436,7 @@ node seed.mjs
 
 ## 🧪 Testes automatizados
 
-622 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
+829 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
 
 ### Pré-requisito (primeira vez)
 
@@ -371,7 +447,7 @@ cd ../frontend/__tests__ && npm install
 cd ../../scripts && npm install
 ```
 
-### Infra CDK (`infra/`) — 76 testes
+### Infra CDK (`infra/`) — 97 testes
 
 ```bash
 cd infra
@@ -380,7 +456,7 @@ node node_modules/jest/bin/jest.js --no-coverage --forceExit
 
 Valida: DynamoDB (tabelas, GSI, PITR), SQS+DLQ, EventBridge, Cognito (trigger + `ALLOW_AUTO_CONFIRM`), 7 Lambdas (handlers, envs, timeout de `createOrder` e de `processOrder` abaixo do visibilityTimeout da fila), 6 rotas API, stage `$default` com throttling padrão e por rota (`POST /chat`, `GET /search`, com chaves conferidas contra os `RouteKey` reais), concorrência reservada da chatRag e da semanticSearch (padrão, `off` e valor inválido), S3, CloudFront, asset do frontend sem `__tests__`, ResponseHeadersPolicy, IAM Bedrock restrito por ARN, leitura+escrita da createOrder na tabela de pedidos, exatamente 7 alarmes (5xx com a métrica `5xx` do HTTP API e nenhum `5XXError`; invocações da chatRag), notificações do Budget, Outputs.
 
-### Backend (`backend/`) — 257 testes
+### Backend (`backend/`) — 381 testes
 
 ```bash
 cd backend
@@ -389,7 +465,7 @@ node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --for
 
 Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (401 sem e-mail no JWT, server-side pricing em centavos com PIX exato, sanitização de quantidade, limite de 50 itens e de 200 unidades, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo, body inválido → 400, `idempotencyKey` (reenvio, 409, chave inválida), 503 quando o `PutEvents` lança ou devolve `FailedEntryCount`/`ErrorCode`, log sem objeto do SDK nem e-mail), processOrder (SQS + idempotência + batch multi-record + uma chave por unidade), getOrders (JWT + 403 + log sanitizado + paginação por `LastEvaluatedKey`), getProducts, semanticSearch (cosseno + fallback + query vazia/controles sem chamar o Bedrock), chatRag (RAG + anti-alucinação + mismatch id/nome + empate e limite de preço + validação do histórico + body `null` → 400 + regex de preço que ignora "até 4 jogadores" + "mais caro" que ignora "mais características" + `stripInternalIds` sem corromper texto), catalogData (embeddings × `products.json`, `planos` do WoW), `Content-Type` com `charset=utf-8` nos handlers.
 
-### Frontend (`frontend/__tests__/`) — 289 testes
+### Frontend (`frontend/__tests__/`) — 351 testes
 
 ```bash
 cd frontend/__tests__

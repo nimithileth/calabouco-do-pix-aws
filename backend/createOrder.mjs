@@ -2,6 +2,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, PutCommand, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 import crypto from "node:crypto";
+import { validarEntrega } from "./delivery.mjs";
 
 const docClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const ebClient = new EventBridgeClient({});
@@ -170,6 +171,14 @@ export const handler = async (event) => {
             idempotencyKey = body.idempotencyKey.toLowerCase();
         }
 
+        // Entrega (digital ou física): validada e normalizada antes de qualquer acesso ao DynamoDB.
+        // Só os campos do tipo escolhido são gravados (whitelist).
+        const validacaoEntrega = validarEntrega(body);
+        if (!validacaoEntrega.ok) {
+            return respostaErro400(validacaoEntrega.message);
+        }
+        const { entrega } = validacaoEntrega;
+
         // RF-03: aceita apenas itens com id+quantidade, metodoPagamento e codigoCupom
         // (DLC e assinatura também enviam dlcId/produtoId ou planoId para localizar o item).
         // Preço, desconto e total enviados pelo cliente são completamente ignorados.
@@ -259,6 +268,7 @@ export const handler = async (event) => {
             totalBruto,
             desconto,
             totalFinal,
+            ...entrega,
             status: "PENDING",
             createdAt,
         };

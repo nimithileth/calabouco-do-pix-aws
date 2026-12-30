@@ -82,6 +82,26 @@
                     </div>
                 </div>
 
+                <fieldset class="midia-grupo" id="grupo-midia" aria-describedby="midia-ajuda">
+                    <legend>Tipo de mídia</legend>
+                    <p class="midia-ajuda" id="midia-ajuda">Escolha como quer receber sua compra.</p>
+                    <div class="midia-opcoes">
+                        <label class="midia-opcao" for="midia-digital">
+                            <input type="radio" name="tipo-midia" id="midia-digital" value="digital">
+                            <span>Mídia Digital</span>
+                        </label>
+                        <label class="midia-opcao" for="midia-physical">
+                            <input type="radio" name="tipo-midia" id="midia-physical" value="physical">
+                            <span>Mídia Física</span>
+                        </label>
+                    </div>
+                    <p class="midia-resumo" id="resumo-entrega" hidden>
+                        <span id="resumo-entrega-texto"></span>
+                        <button type="button" class="btn-alterar-entrega" id="btn-alterar-entrega">Alterar</button>
+                    </p>
+                    <p class="entrega-erro" id="aviso-entrega" role="alert" hidden></p>
+                </fieldset>
+
                 <button type="submit" class="btn-confirmar" id="btn-confirmar">
                     Confirmar Pagamento
                 </button>
@@ -114,6 +134,21 @@
         <p>Que aventureiro esperto — economizou 5% pagando com PIX.</p>
         <p>Seus pergaminhos estão a caminho... Redirecionando para a taverna em 3 segundos.</p>
         <div class="spinner" aria-hidden="true"></div>
+    </div>
+
+    <div class="modal-entrega" id="modal-entrega" hidden>
+        <div class="modal-entrega-caixa" id="dialogo-entrega" role="dialog" aria-modal="true"
+             aria-labelledby="titulo-entrega" aria-describedby="descricao-entrega">
+            <h2 id="titulo-entrega"></h2>
+            <p class="entrega-descricao" id="descricao-entrega"></p>
+            <form id="form-entrega" novalidate>
+                <div id="campos-entrega"></div>
+                <div class="entrega-acoes">
+                    <button type="button" class="btn-entrega-cancelar" id="btn-entrega-cancelar">Cancelar</button>
+                    <button type="submit" class="btn-entrega-confirmar" id="btn-entrega-confirmar">Confirmar</button>
+                </div>
+            </form>
+        </div>
     </div>
 
     <script src="auth.js"></script>
@@ -245,6 +280,126 @@
             return item;
         }
 
+        // ── Entrega (dados): início ──────────────────────────────────────────────────
+        // Tipo de mídia + destino da compra. Ficam SÓ em memória (PII: nunca no armazenamento
+        // do navegador, nem na assinatura da chave de idempotência). Formato = o que o POST /orders espera:
+        //   { deliveryType: 'digital', deliveryEmail } | { deliveryType: 'physical', shippingAddress }
+        // Mesma regex do servidor para o e-mail (trim + minúsculas, até 254 caracteres).
+        const EMAIL_ENTREGA_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+        const UFS_BRASIL = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA',
+            'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
+        let dadosEntrega = null;
+
+        function normalizarEmailEntrega(valor) {
+            return String(valor == null ? '' : valor).trim().toLowerCase();
+        }
+
+        // Devolve a mensagem de erro, ou '' quando o e-mail é válido.
+        function validarEmailEntrega(valor) {
+            const email = normalizarEmailEntrega(valor);
+            if (!email) return 'Informe o e-mail para entrega das keys.';
+            if (email.length > 254 || !EMAIL_ENTREGA_REGEX.test(email)) {
+                return 'Informe um e-mail válido, como nome@exemplo.com.';
+            }
+            return '';
+        }
+
+        // Máscara 12345-678: só dígitos, no máximo 8.
+        function formatarCep(valor) {
+            const d = String(valor == null ? '' : valor).replace(/\D/g, '').slice(0, 8);
+            return d.length > 5 ? `${d.slice(0, 5)}-${d.slice(5)}` : d;
+        }
+
+        // Valida o endereço digitado. Retorna { valores (normalizados), erros: { campo: mensagem } }.
+        function validarEnderecoEntrega(entrada) {
+            const lim = (v) => String(v == null ? '' : v).trim();
+            const valores = {
+                street: lim(entrada && entrada.street),
+                complement: lim(entrada && entrada.complement),
+                neighborhood: lim(entrada && entrada.neighborhood),
+                city: lim(entrada && entrada.city),
+                state: lim(entrada && entrada.state).toUpperCase(),
+                zipCode: formatarCep(entrada && entrada.zipCode),
+            };
+            const erros = {};
+            if (valores.street.length < 3 || valores.street.length > 120) {
+                erros.street = 'Informe a rua e o número (de 3 a 120 caracteres).';
+            }
+            if (valores.complement.length > 60) {
+                erros.complement = 'O complemento pode ter no máximo 60 caracteres.';
+            }
+            if (valores.neighborhood.length < 2 || valores.neighborhood.length > 80) {
+                erros.neighborhood = 'Informe o bairro (de 2 a 80 caracteres).';
+            }
+            if (valores.city.length < 2 || valores.city.length > 80) {
+                erros.city = 'Informe a cidade (de 2 a 80 caracteres).';
+            }
+            if (!UFS_BRASIL.includes(valores.state)) {
+                erros.state = 'Selecione o estado (UF).';
+            }
+            if (!/^\d{5}-\d{3}$/.test(valores.zipCode)) {
+                erros.zipCode = 'Informe o CEP com 8 dígitos, como 12345-678.';
+            }
+            return { valores, erros };
+        }
+
+        function formatarEnderecoUmaLinha(e) {
+            const rua = e.complement ? `${e.street}, ${e.complement}` : e.street;
+            return `${rua} - ${e.neighborhood}, ${e.city}/${e.state} - CEP ${e.zipCode}`;
+        }
+
+        // Texto do resumo mostrado na página depois de confirmar o destino.
+        function textoResumoEntrega(entrega) {
+            if (entrega.deliveryType === 'digital') {
+                return `Entrega digital: as keys serão enviadas para ${entrega.deliveryEmail}`;
+            }
+            return `Entrega física: ${formatarEnderecoUmaLinha(entrega.shippingAddress)}`;
+        }
+
+        // Linha mostrada no modal de sucesso (PIX e cartão).
+        function textoSucessoEntrega(entrega) {
+            if (entrega.deliveryType === 'digital') {
+                return `As keys serão enviadas para ${entrega.deliveryEmail}.`;
+            }
+            return `Os produtos serão enviados para: ${formatarEnderecoUmaLinha(entrega.shippingAddress)}.`;
+        }
+
+        // Cópia do destino confirmado (só os campos do tipo escolhido) ou null.
+        function montarEntregaPedido() {
+            if (!dadosEntrega) return null;
+            if (dadosEntrega.deliveryType === 'digital') {
+                return { deliveryType: 'digital', deliveryEmail: dadosEntrega.deliveryEmail };
+            }
+            const e = dadosEntrega.shippingAddress;
+            const shippingAddress = { street: e.street };
+            if (e.complement) shippingAddress.complement = e.complement;
+            shippingAddress.neighborhood = e.neighborhood;
+            shippingAddress.city = e.city;
+            shippingAddress.state = e.state;
+            shippingAddress.zipCode = e.zipCode;
+            return { deliveryType: 'physical', shippingAddress };
+        }
+
+        // Hash curto (cyrb53, não criptográfico) só para comparar "mesmos dados de entrega?".
+        // A assinatura da chave de idempotência é persistida pelo navegador e não pode carregar PII.
+        function hashTexto(texto) {
+            let h1 = 0xdeadbeef;
+            let h2 = 0x41c6ce57;
+            for (let i = 0; i < texto.length; i++) {
+                const ch = texto.charCodeAt(i);
+                h1 = Math.imul(h1 ^ ch, 2654435761);
+                h2 = Math.imul(h2 ^ ch, 1597334677);
+            }
+            h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+            h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+            return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+        }
+
+        function assinaturaEntrega(entrega) {
+            return { deliveryType: entrega.deliveryType, dados: hashTexto(JSON.stringify(entrega)) };
+        }
+        // ── Entrega (dados): fim ─────────────────────────────────────────────────────
+
         // ── Idempotência do POST /orders ─────────────────────────────────────────────
         // Uma chave (UUID v4) por tentativa de pedido, guardada no sessionStorage junto com a
         // "assinatura" do carrinho (itens montados + método). Reenvios do MESMO carrinho (após
@@ -306,6 +461,13 @@
                 return;
             }
 
+            // Tipo de mídia + destino confirmados no modal (só em memória). Sem eles, nada é enviado.
+            const entrega = montarEntregaPedido();
+            if (!entrega) {
+                avisarEntregaPendente();
+                return;
+            }
+
             // Trava contra duplo envio, inclusive após reload rápido: a flag sobrevive ao
             // reload na mesma aba. Expira em 30s (o API Gateway encerra a requisição em 29s)
             // para não travar o checkout se o reload interromper a requisição antes da resposta.
@@ -327,7 +489,7 @@
 
             try {
                 const cfg = await carregarConfig();
-                const idempotencyKey = obterChaveIdempotencia(JSON.stringify({ itens, metodoPagamento }));
+                const idempotencyKey = obterChaveIdempotencia(JSON.stringify({ itens, metodoPagamento, entrega: assinaturaEntrega(entrega) }));
                 const res = await fetch(`${cfg.apiUrl}/orders`, {
                     method: 'POST',
                     headers: {
@@ -335,7 +497,7 @@
                         'Authorization': `Bearer ${user.token}`,
                     },
                     signal: controlador.signal,
-                    body: JSON.stringify({ itens, metodoPagamento, idempotencyKey }),
+                    body: JSON.stringify({ itens, metodoPagamento, idempotencyKey, ...entrega }),
                 });
 
                 // A flag de envio só é limpa (no finally) DEPOIS de terminar de ler a resposta.
@@ -366,6 +528,9 @@
                     protocolo.style.fontFamily = 'monospace';
                     protocolo.textContent = `Protocolo: ${data.orderId}`;
                     modal.appendChild(protocolo);
+                    const resumoEntrega = document.createElement('p');
+                    resumoEntrega.textContent = textoSucessoEntrega(entrega);
+                    modal.appendChild(resumoEntrega);
                     modal.classList.add('ativo');
 
                     localStorage.removeItem('carrinhoCompras');
@@ -411,6 +576,244 @@
                 }
             }
         }
+
+        // ── Entrega (UI): início ─────────────────────────────────────────────────────
+        // Tudo que é digitado ou exibido entra no DOM via createElement + textContent/value/
+        // setAttribute. Nunca HTML em string: e-mail e endereço são dados não confiáveis.
+        let modalEntregaAberto = false;
+        let modalEntregaTipo = null;
+        let modalEntregaRadio = null;
+
+        const CAMPOS_ENTREGA = {
+            digital: [
+                { nome: 'email', rotulo: 'E-mail para entrega das keys', tipo: 'email', autocomplete: 'email', maxlength: 254 },
+            ],
+            physical: [
+                { nome: 'street', rotulo: 'Rua e número', autocomplete: 'address-line1', maxlength: 120 },
+                { nome: 'complement', rotulo: 'Complemento', autocomplete: 'address-line2', maxlength: 60, opcional: true },
+                { nome: 'neighborhood', rotulo: 'Bairro', autocomplete: 'address-level3', maxlength: 80 },
+                { nome: 'city', rotulo: 'Cidade', autocomplete: 'address-level2', maxlength: 80 },
+                { nome: 'state', rotulo: 'Estado', tipo: 'select', autocomplete: 'address-level1' },
+                { nome: 'zipCode', rotulo: 'CEP', autocomplete: 'postal-code', maxlength: 9, inputmode: 'numeric', mascara: true },
+            ],
+        };
+
+        function criarElementoEntrega(tag, atributos, texto) {
+            const el = document.createElement(tag);
+            Object.keys(atributos || {}).forEach((k) => el.setAttribute(k, atributos[k]));
+            if (texto != null) el.textContent = texto;
+            return el;
+        }
+
+        function controleEntrega(nome) {
+            return document.getElementById(`entrega-${nome}`);
+        }
+
+        function definirErroEntrega(nome, mensagem) {
+            const controle = controleEntrega(nome);
+            const erro = document.getElementById(`erro-entrega-${nome}`);
+            if (!controle || !erro) return;
+            if (mensagem) {
+                controle.setAttribute('aria-invalid', 'true');
+                erro.textContent = mensagem;
+                erro.hidden = false;
+            } else {
+                controle.removeAttribute('aria-invalid');
+                erro.textContent = '';
+                erro.hidden = true;
+            }
+        }
+
+        function criarCampoEntrega(def, valorInicial) {
+            const grupo = criarElementoEntrega('div', { class: 'form-group entrega-campo' });
+            const rotulo = def.opcional ? `${def.rotulo} (opcional)` : def.rotulo;
+            grupo.appendChild(criarElementoEntrega('label', { for: `entrega-${def.nome}` }, rotulo));
+
+            let controle;
+            if (def.tipo === 'select') {
+                controle = criarElementoEntrega('select');
+                const vazio = criarElementoEntrega('option', { value: '' }, 'Selecione');
+                controle.appendChild(vazio);
+                UFS_BRASIL.forEach((uf) => controle.appendChild(criarElementoEntrega('option', { value: uf }, uf)));
+            } else {
+                controle = criarElementoEntrega('input', { type: def.tipo || 'text' });
+                if (def.maxlength) controle.setAttribute('maxlength', String(def.maxlength));
+                if (def.inputmode) controle.setAttribute('inputmode', def.inputmode);
+            }
+            controle.setAttribute('id', `entrega-${def.nome}`);
+            controle.setAttribute('name', def.nome);
+            controle.setAttribute('autocomplete', def.autocomplete);
+            controle.setAttribute('aria-describedby', `erro-entrega-${def.nome}`);
+            if (!def.opcional) controle.setAttribute('aria-required', 'true');
+            controle.value = valorInicial == null ? '' : String(valorInicial);
+            if (def.mascara) {
+                controle.addEventListener('input', () => { controle.value = formatarCep(controle.value); });
+            }
+            grupo.appendChild(controle);
+
+            const erro = criarElementoEntrega('p', { class: 'entrega-erro', id: `erro-entrega-${def.nome}` });
+            erro.hidden = true;
+            grupo.appendChild(erro);
+            return grupo;
+        }
+
+        function abrirModalEntrega(tipo, radioOrigem, preenchido) {
+            const camposDiv = document.getElementById('campos-entrega');
+            while (camposDiv.firstChild) camposDiv.removeChild(camposDiv.firstChild);
+
+            let iniciais = {};
+            if (preenchido && preenchido.deliveryType === tipo) {
+                iniciais = tipo === 'digital' ? { email: preenchido.deliveryEmail } : preenchido.shippingAddress;
+            }
+            CAMPOS_ENTREGA[tipo].forEach((def) => camposDiv.appendChild(criarCampoEntrega(def, iniciais[def.nome])));
+
+            document.getElementById('titulo-entrega').textContent =
+                tipo === 'digital' ? 'Entrega digital' : 'Entrega física';
+            document.getElementById('descricao-entrega').textContent = tipo === 'digital'
+                ? 'Enviaremos as keys dos jogos para este e-mail.'
+                : 'Informe o endereço para o envio dos produtos.';
+
+            modalEntregaTipo = tipo;
+            modalEntregaRadio = radioOrigem || null;
+            modalEntregaAberto = true;
+            document.getElementById('modal-entrega').hidden = false;
+            controleEntrega(CAMPOS_ENTREGA[tipo][0].nome).focus();
+        }
+
+        // Radios sempre refletem o destino CONFIRMADO (nenhum, se não houver).
+        function sincronizarRadiosMidia() {
+            const tipo = dadosEntrega ? dadosEntrega.deliveryType : null;
+            document.getElementById('midia-digital').checked = tipo === 'digital';
+            document.getElementById('midia-physical').checked = tipo === 'physical';
+        }
+
+        function renderizarResumoEntrega() {
+            const caixa = document.getElementById('resumo-entrega');
+            const texto = document.getElementById('resumo-entrega-texto');
+            if (dadosEntrega) {
+                texto.textContent = textoResumoEntrega(dadosEntrega);
+                caixa.hidden = false;
+            } else {
+                texto.textContent = '';
+                caixa.hidden = true;
+            }
+        }
+
+        function fecharModalEntrega() {
+            modalEntregaAberto = false;
+            document.getElementById('modal-entrega').hidden = true;
+            const camposDiv = document.getElementById('campos-entrega');
+            while (camposDiv.firstChild) camposDiv.removeChild(camposDiv.firstChild);
+            const radio = modalEntregaRadio;
+            modalEntregaRadio = null;
+            modalEntregaTipo = null;
+            if (radio) radio.focus();
+        }
+
+        function cancelarModalEntrega() {
+            if (!modalEntregaAberto) return;
+            sincronizarRadiosMidia();
+            fecharModalEntrega();
+        }
+
+        function confirmarModalEntrega(event) {
+            if (event) event.preventDefault();
+            if (!modalEntregaAberto) return;
+
+            if (modalEntregaTipo === 'digital') {
+                const valor = controleEntrega('email').value;
+                const erro = validarEmailEntrega(valor);
+                definirErroEntrega('email', erro);
+                if (erro) {
+                    controleEntrega('email').focus();
+                    return;
+                }
+                dadosEntrega = { deliveryType: 'digital', deliveryEmail: normalizarEmailEntrega(valor) };
+            } else {
+                const entrada = {};
+                CAMPOS_ENTREGA.physical.forEach((def) => { entrada[def.nome] = controleEntrega(def.nome).value; });
+                const { valores, erros } = validarEnderecoEntrega(entrada);
+                let primeiroInvalido = null;
+                CAMPOS_ENTREGA.physical.forEach((def) => {
+                    definirErroEntrega(def.nome, erros[def.nome] || '');
+                    if (erros[def.nome] && !primeiroInvalido) primeiroInvalido = controleEntrega(def.nome);
+                });
+                if (primeiroInvalido) {
+                    primeiroInvalido.focus();
+                    return;
+                }
+                dadosEntrega = { deliveryType: 'physical', shippingAddress: valores };
+            }
+
+            const aviso = document.getElementById('aviso-entrega');
+            aviso.textContent = '';
+            aviso.hidden = true;
+            sincronizarRadiosMidia();
+            renderizarResumoEntrega();
+            fecharModalEntrega();
+        }
+
+        function selecionarTipoMidia(tipo) {
+            const radio = document.getElementById(tipo === 'digital' ? 'midia-digital' : 'midia-physical');
+            abrirModalEntrega(tipo, radio, dadosEntrega);
+        }
+
+        function alterarEntrega() {
+            if (!dadosEntrega) return;
+            selecionarTipoMidia(dadosEntrega.deliveryType);
+        }
+
+        // Chamada por finalizarCompra quando falta tipo/destino: aviso inline, sem fetch.
+        function avisarEntregaPendente() {
+            const aviso = document.getElementById('aviso-entrega');
+            aviso.textContent = 'Escolha o tipo de mídia (digital ou física) e confirme os dados de entrega antes de pagar.';
+            aviso.hidden = false;
+            const grupo = document.getElementById('grupo-midia');
+            if (typeof grupo.scrollIntoView === 'function') grupo.scrollIntoView({ block: 'center' });
+            document.getElementById('midia-digital').focus();
+        }
+
+        function tratarTecladoEntrega(event) {
+            if (!modalEntregaAberto) return;
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                cancelarModalEntrega();
+                return;
+            }
+            if (event.key !== 'Tab') return;
+            // Foco preso no diálogo (aria-modal): Tab/Shift+Tab circulam entre os controles.
+            const focaveis = Array.from(document.getElementById('dialogo-entrega').querySelectorAll('input, select, button'));
+            if (focaveis.length === 0) return;
+            const primeiro = focaveis[0];
+            const ultimo = focaveis[focaveis.length - 1];
+            const ativo = document.activeElement;
+            if (event.shiftKey && (ativo === primeiro || !focaveis.includes(ativo))) {
+                event.preventDefault();
+                ultimo.focus();
+            } else if (!event.shiftKey && (ativo === ultimo || !focaveis.includes(ativo))) {
+                event.preventDefault();
+                primeiro.focus();
+            }
+        }
+
+        function iniciarEntrega() {
+            const fundo = document.getElementById('modal-entrega');
+            if (!fundo) return;
+            ['digital', 'physical'].forEach((tipo) => {
+                const radio = document.getElementById(tipo === 'digital' ? 'midia-digital' : 'midia-physical');
+                radio.addEventListener('change', () => { if (radio.checked) selecionarTipoMidia(tipo); });
+            });
+            document.getElementById('form-entrega').addEventListener('submit', confirmarModalEntrega);
+            document.getElementById('btn-entrega-cancelar').addEventListener('click', cancelarModalEntrega);
+            document.getElementById('btn-alterar-entrega').addEventListener('click', alterarEntrega);
+            // Clique no fundo escuro (não dentro da caixa) cancela.
+            fundo.addEventListener('click', (e) => { if (e.target === fundo) cancelarModalEntrega(); });
+            document.addEventListener('keydown', tratarTecladoEntrega);
+            // Navegadores podem restaurar radios marcados num reload; o estado real é "nenhum".
+            sincronizarRadiosMidia();
+        }
+        iniciarEntrega();
+        // ── Entrega (UI): fim ────────────────────────────────────────────────────────
     </script>
     <script src="dungeon-extras.js"></script>
 </body>

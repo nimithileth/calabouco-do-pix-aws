@@ -783,6 +783,14 @@ describe('checkout.html — finalizarCompra trava duplo envio com sessionStorage
   const fonte = html.match(/async function finalizarCompra\(event\) \{[\s\S]*?\n        \}/);
   // Constantes + helpers de idempotência que antecedem finalizarCompra no script real.
   const blocoIdempotencia = html.slice(html.indexOf('const CHAVE_IDEMPOTENCIA'), html.indexOf('async function finalizarCompra'));
+  // Helpers puros de entrega (dados em memória, validação, assinatura) do script real.
+  const blocoEntrega = html.slice(html.indexOf('// ── Entrega (dados): início'), html.indexOf('// ── Entrega (dados): fim'));
+  const ENTREGA_DIGITAL = { deliveryType: 'digital', deliveryEmail: 'u@x.com' };
+  const ENDERECO = {
+    street: 'Rua das Flores, 100', complement: 'Apto 12', neighborhood: 'Centro',
+    city: 'São Paulo', state: 'SP', zipCode: '01234-567',
+  };
+  const ENTREGA_FISICA = { deliveryType: 'physical', shippingAddress: ENDERECO };
   const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const nodeCrypto = require('crypto');
 
@@ -795,7 +803,7 @@ describe('checkout.html — finalizarCompra trava duplo envio com sessionStorage
   });
 
   // Executa o finalizarCompra REAL num contexto vm com DOM, fetch e storages falsos.
-  function montar({ fetchImpl, flagInicial, metodoPix = true, itens, cryptoImpl } = {}) {
+  function montar({ fetchImpl, flagInicial, metodoPix = true, itens, cryptoImpl, entrega = ENTREGA_DIGITAL } = {}) {
     const sessao = new Map(flagInicial !== undefined ? [['checkoutEmAndamento', flagInicial]] : []);
     const btn = { disabled: false, textContent: '' };
     const modal = { appendChild: jest.fn(), classList: { add: jest.fn() } };
@@ -806,6 +814,7 @@ describe('checkout.html — finalizarCompra trava duplo envio com sessionStorage
       montarItemPedido: (i) => i,
       obterUsuarioLogado: () => ({ token: 'tok', email: 'u@x.com' }),
       carregarConfig: async () => ({ apiUrl: 'https://api.test' }),
+      avisarEntregaPendente: jest.fn(),
       fetch: jest.fn(fetchImpl || (async () => ok202())),
       alert: jest.fn(),
       setTimeout: jest.fn(() => 1),
@@ -830,11 +839,14 @@ describe('checkout.html — finalizarCompra trava duplo envio com sessionStorage
       },
     };
     vm.createContext(ctx);
-    vm.runInContext(`${blocoIdempotencia}\n${fonte[0]}`, ctx);
+    vm.runInContext(`${blocoEntrega}\n${blocoIdempotencia}\n${fonte[0]}`, ctx);
+    // `dadosEntrega` é um `let` do script: só dá para alterá-lo de dentro do contexto.
+    const definirEntrega = (e) => vm.runInContext(`dadosEntrega = ${e ? JSON.stringify(e) : 'null'};`, ctx);
+    definirEntrega(entrega);
     const evento = { preventDefault: jest.fn() };
     const enviar = () => ctx.finalizarCompra(evento);
     const corpo = (n) => JSON.parse(ctx.fetch.mock.calls[n][1].body);
-    return { ctx, sessao, btn, modal, estado, enviar, corpo };
+    return { ctx, sessao, btn, modal, estado, enviar, corpo, definirEntrega };
   }
 
   it('o trecho existe em checkout.html', () => {
@@ -894,7 +906,7 @@ describe('checkout.html — finalizarCompra trava duplo envio com sessionStorage
     expect(corpo.idempotencyKey).toMatch(UUID_V4);
     expect(corpo.metodoPagamento).toBe('pix');
     expect(corpo.itens).toEqual([{ id: 1, quantidade: 1 }]);
-    expect(Object.keys(corpo).sort()).toEqual(['idempotencyKey', 'itens', 'metodoPagamento']);
+    expect(Object.keys(corpo).sort()).toEqual(['deliveryEmail', 'deliveryType', 'idempotencyKey', 'itens', 'metodoPagamento']);
   });
 
   it('sem crypto.randomUUID usa crypto.getRandomValues e ainda gera UUID v4', async () => {
@@ -910,7 +922,141 @@ describe('checkout.html — finalizarCompra trava duplo envio com sessionStorage
     await t.enviar();
     const salvo = JSON.parse(t.sessao.get('checkoutIdempotencyKey'));
     expect(salvo.chave).toBe(t.corpo(0).idempotencyKey);
-    expect(JSON.parse(salvo.assinatura)).toEqual({ itens: [{ id: 1, quantidade: 1 }], metodoPagamento: 'pix' });
+    const assinatura = JSON.parse(salvo.assinatura);
+    expect(assinatura).toMatchObject({ itens: [{ id: 1, quantidade: 1 }], metodoPagamento: 'pix' });
+    expect(assinatura.entrega.deliveryType).toBe('digital');
+    expect(typeof assinatura.entrega.dados).toBe('string');
+  });
+
+  // ── Mídia digital x física: corpo do pedido e idempotência ────────────────
+
+  it('digital: body tem deliveryType + deliveryEmail e NÃO tem shippingAddress', async () => {
+    const t = montar({ entrega: { deliveryType: 'digital', deliveryEmail: 'ana@exemplo.com' } });
+    await t.enviar();
+    const corpo = t.corpo(0);
+    expect(corpo.deliveryType).toBe('digital');
+    expect(corpo.deliveryEmail).toBe('ana@exemplo.com');
+    expect(corpo).not.toHaveProperty('shippingAddress');
+    expect(corpo.idempotencyKey).toMatch(UUID_V4);
+  });
+
+  it('física: body tem deliveryType + shippingAddress (formato do contrato) e NÃO tem deliveryEmail', async () => {
+    const t = montar({ entrega: ENTREGA_FISICA });
+    await t.enviar();
+    const corpo = t.corpo(0);
+    expect(corpo.deliveryType).toBe('physical');
+    expect(corpo.shippingAddress).toEqual(ENDERECO);
+    expect(corpo).not.toHaveProperty('deliveryEmail');
+    expect(corpo.idempotencyKey).toMatch(UUID_V4);
+  });
+
+  it('física sem complemento: o campo complement não é enviado', async () => {
+    const t = montar({ entrega: { deliveryType: 'physical', shippingAddress: { ...ENDERECO, complement: '' } } });
+    await t.enviar();
+    expect(t.corpo(0).shippingAddress).not.toHaveProperty('complement');
+  });
+
+  it('sem tipo/dados de entrega: não chama o fetch, não marca a flag e avisa', async () => {
+    const t = montar({ entrega: null });
+    await t.enviar();
+    expect(t.ctx.fetch).not.toHaveBeenCalled();
+    expect(t.ctx.avisarEntregaPendente).toHaveBeenCalledTimes(1);
+    expect(t.sessao.has('checkoutEmAndamento')).toBe(false);
+    expect(t.sessao.has('checkoutIdempotencyKey')).toBe(false);
+    expect(t.btn.disabled).toBe(false);
+  });
+
+  it.each([
+    ['o e-mail', { deliveryType: 'digital', deliveryEmail: 'outro@exemplo.com' }],
+    ['o tipo', ENTREGA_FISICA],
+  ])('chave NOVA quando muda %s entre as tentativas', async (_rotulo, nova) => {
+    const t = montar({ fetchImpl: async () => resp(503, {}) });
+    await t.enviar();
+    t.definirEntrega(nova);
+    await t.enviar();
+    expect(t.corpo(1).idempotencyKey).not.toBe(t.corpo(0).idempotencyKey);
+  });
+
+  it('chave NOVA quando muda qualquer campo do endereço', async () => {
+    const t = montar({ entrega: ENTREGA_FISICA, fetchImpl: async () => resp(503, {}) });
+    await t.enviar();
+    t.definirEntrega({ deliveryType: 'physical', shippingAddress: { ...ENDERECO, street: 'Rua das Flores, 101' } });
+    await t.enviar();
+    t.definirEntrega({ deliveryType: 'physical', shippingAddress: { ...ENDERECO, zipCode: '01234-568' } });
+    await t.enviar();
+    const chaves = [0, 1, 2].map((n) => t.corpo(n).idempotencyKey);
+    expect(new Set(chaves).size).toBe(3);
+  });
+
+  it.each([
+    ['digital', ENTREGA_DIGITAL],
+    ['física', ENTREGA_FISICA],
+  ])('reenvio com os MESMOS dados (%s) após 503 reaproveita a chave', async (_rotulo, entrega) => {
+    const t = montar({ entrega, fetchImpl: async () => resp(503, {}) });
+    await t.enviar();
+    t.definirEntrega(JSON.parse(JSON.stringify(entrega))); // reconfirmado com os mesmos valores
+    await t.enviar();
+    expect(t.corpo(1).idempotencyKey).toBe(t.corpo(0).idempotencyKey);
+  });
+
+  it('timeout com os mesmos dados de entrega reaproveita a chave', async () => {
+    let n = 0;
+    const t = montar({
+      entrega: ENTREGA_FISICA,
+      fetchImpl: (url, opts) => {
+        n += 1;
+        if (n > 1) return Promise.resolve(ok202({ duplicado: true }));
+        return new Promise((_, rej) => opts.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+      },
+    });
+    const p1 = t.enviar();
+    await new Promise((r) => setTimeout(r, 0));
+    t.ctx.setTimeout.mock.calls[0][0]();
+    await p1;
+    await t.enviar();
+    expect(t.corpo(1).idempotencyKey).toBe(t.corpo(0).idempotencyKey);
+  });
+
+  it('PII não vai para o sessionStorage: a assinatura guarda só tipo + hash dos dados', async () => {
+    const t = montar({ entrega: ENTREGA_FISICA, fetchImpl: async () => resp(503, {}) });
+    await t.enviar();
+    const bruto = [...t.sessao.values()].join('|');
+    expect(bruto).not.toContain('Rua das Flores');
+    expect(bruto).not.toContain('01234-567');
+    const digital = montar({ fetchImpl: async () => resp(503, {}) });
+    await digital.enviar();
+    expect([...digital.sessao.values()].join('|')).not.toContain('u@x.com');
+  });
+
+  it('sucesso digital: modal mostra protocolo e "As keys serão enviadas para <email>." via textContent', async () => {
+    const t = montar({ entrega: { deliveryType: 'digital', deliveryEmail: 'ana@exemplo.com' } });
+    const criados = [];
+    t.ctx.document.createElement = () => { const el = { style: {}, textContent: '' }; criados.push(el); return el; };
+    await t.enviar();
+    expect(criados.map((c) => c.textContent)).toEqual(['Protocolo: abc', 'As keys serão enviadas para ana@exemplo.com.']);
+    expect(t.modal.appendChild).toHaveBeenCalledTimes(2);
+  });
+
+  it('sucesso físico: modal mostra "Os produtos serão enviados para: <endereço>." via textContent', async () => {
+    const t = montar({ entrega: ENTREGA_FISICA, metodoPix: false });
+    const criados = [];
+    t.ctx.document.createElement = () => { const el = { style: {}, textContent: '' }; criados.push(el); return el; };
+    await t.enviar();
+    expect(criados[1].textContent).toBe(
+      'Os produtos serão enviados para: Rua das Flores, 100, Apto 12 - Centro, São Paulo/SP - CEP 01234-567.',
+    );
+  });
+
+  it('helpers de validação: e-mail (mesma regex do servidor) e CEP', () => {
+    const t = montar();
+    const v = (s) => vm.runInContext(s, t.ctx);
+    expect(v("validarEmailEntrega('  Ana@Exemplo.COM ')")).toBe('');
+    expect(v("validarEmailEntrega('sem-arroba')")).not.toBe('');
+    expect(v("validarEmailEntrega('a@b.c')")).not.toBe('');
+    expect(v("validarEmailEntrega('a b@c.com')")).not.toBe('');
+    expect(v(`validarEmailEntrega('${'a'.repeat(250)}@b.com')`)).not.toBe('');
+    expect(v("formatarCep('01234567')")).toBe('01234-567');
+    expect(v("formatarCep('0123a4-56789')")).toBe('01234-567');
   });
 
   it.each([

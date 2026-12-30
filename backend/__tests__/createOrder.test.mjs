@@ -44,6 +44,8 @@ const makeEvent = (bodyOverride = {}) => ({
   body: JSON.stringify({
     itens: [{ id: 1, quantidade: 1 }],
     metodoPagamento: 'cartao',
+    deliveryType: 'digital',
+    deliveryEmail: 'entrega@calabouco.com',
     ...bodyOverride,
   }),
   requestContext: {
@@ -194,8 +196,15 @@ describe('createOrder handler (server-side pricing)', () => {
     expect(mockDynamoSend).not.toHaveBeenCalled();
   });
 
-  it('body ausente continua tratado como objeto vazio → 400 de carrinho vazio', async () => {
+  it('body ausente continua tratado como objeto vazio → 400 (deliveryType é validado antes do carrinho)', async () => {
     const result = await handler({ ...makeEvent(), body: undefined });
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(result.body).message).toBe('deliveryType inválido: use "digital" ou "physical".');
+    expect(mockDynamoSend).not.toHaveBeenCalled();
+  });
+
+  it('body sem itens, mas com entrega válida → 400 de carrinho vazio', async () => {
+    const result = await handler(makeEvent({ itens: [] }));
     expect(result.statusCode).toBe(400);
     expect(JSON.parse(result.body).message).toBe('O carrinho está vazio.');
   });

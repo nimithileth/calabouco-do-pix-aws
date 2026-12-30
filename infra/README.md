@@ -33,7 +33,7 @@ Outputs: `ApiEndpointURL` e `LojaPublicaURL`.
 ```bash
 npm install
 npm run build        # tsc
-npm test             # jest (76 testes; leva alguns minutos por causa do empacotamento de assets)
+npm test             # jest (97 testes; leva alguns minutos por causa do empacotamento de assets)
 npx cdk synth
 ```
 
@@ -56,6 +56,28 @@ Contexto `aiReservedConcurrency` (concorrência reservada da chatRag e da semant
 | `-c aiReservedConcurrency=off` | sem concorrência reservada (`none` e `0` também) |
 
 Em conta nova o limite total de concorrência pode ser 10, e a AWS exige que pelo menos 10 fiquem sem reserva. Nesse caso, reservar 3 + 3 faz o deploy falhar: use `-c aiReservedConcurrency=off` ou peça aumento de cota. Valor inválido falha no `cdk synth` com mensagem clara.
+
+## Stack paralela do Desafio 3
+
+`bin/infra.ts` cria a mesma classe `InfraStack` duas vezes. A `InfraStack` (Desafios 1 e 2) não recebe nenhuma propriedade nova e seu template não muda. A `CalaboucoDoPix-Desafio3` liga três propriedades de `InfraStackProps`:
+
+| Propriedade | Efeito |
+|---|---|
+| `nameSuffix: '-Desafio3'` | Anexa o sufixo a todos os nomes físicos fixos: tabelas, EventBus, filas, tópico SNS, política IAM do Bedrock, política de headers do CloudFront e os 7 alarmes. Sem isso as stacks colidiriam (tabelas e filas dão erro; SNS e alarmes seriam sobrescritos em silêncio). |
+| `siteOriginFromDistribution: true` | Remove o parâmetro `AllowedOrigin`. O CORS e a variável `STORE_URL` (links do Oráculo e da busca) usam o domínio do CloudFront da própria stack. |
+| `deliveryEmail: true` | Cria o parâmetro `SenderEmail` (sem valor padrão), a variável `SENDER_EMAIL` no `processOrder` e a permissão `ses:SendEmail` com a condição `ses:FromAddress`. |
+
+Deploy (no CMD, sempre com o nome da stack, para não publicar a `InfraStack` junto):
+
+```
+npx cdk deploy CalaboucoDoPix-Desafio3 --require-approval never ^
+  --parameters CalaboucoDoPix-Desafio3:SenderEmail=remetente-verificado@seudominio.com ^
+  --parameters CalaboucoDoPix-Desafio3:AlertEmail=seu@email.com ^
+  --parameters CalaboucoDoPix-Desafio3:MonthlyBudgetUSD=10 ^
+  --parameters CalaboucoDoPix-Desafio3:BedrockModelId=amazon.nova-micro-v1:0
+```
+
+O remetente precisa estar verificado no SES de `us-east-1`. Detalhes da feature, do SES e do carregamento do catálogo estão no [README da raiz](../README.md).
 
 ## Pontos de atenção
 
