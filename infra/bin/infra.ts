@@ -34,4 +34,8 @@ new InfraStack(app, 'CalaboucoDoPix-Desafio3', {
   siteOriginFromDistribution: true,
   deliveryEmail: true,
   routeStageDependency: true,
+  // Agente de compras (Strands + Bedrock AgentCore) e rota POST /agent. Liga com
+  // `-c agentcore=on`, depois de gerar o pacote .zip ARM64 com `python agent/build_package.py`
+  // (sem Docker). Sem o contexto, a stack fica igual à já publicada (o chat continua no /chat).
+  shoppingAgent: app.node.tryGetContext('agentcore') === 'on',
 });

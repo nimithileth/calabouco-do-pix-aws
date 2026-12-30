@@ -2,6 +2,16 @@ node_modules/
 cdk.out/
 .DS_Store
 
+# Python (agente de compras em agent/)
+__pycache__/
+*.pyc
+.venv/
+# Pacote do AgentCore gerado por agent/build_package.py (dependências ARM64, ~100 MB)
+agent/dist/
+
+# Relatório de cobertura dos testes do frontend
+frontend/__tests__/coverage/
+
 # Logs residuais de npm gerados durante testes locais
 *.log
 npm-*.txt

@@ -472,6 +472,7 @@
     <script src="auth.js"></script>
     <script src="app.js"></script>
     <script src="dungeon-extras.js"></script>
+    <script src="oraculo-agente.js"></script>
 
     <!-- Widget de Chat RAG — Oráculo do Calabouço (Desafio 2) -->
     <div id="chat-widget" style="position:fixed;bottom:24px;right:24px;z-index:9999;font-family:inherit;">
@@ -508,6 +509,8 @@
                     style="background:#2a1f0e;border:1px solid #c8a84b44;color:#c8a84b;border-radius:20px;padding:4px 10px;font-size:11px;cursor:pointer;">🌍 Mundo aberto difícil</button>
                 <button onclick="chatSuggest('Quero algo parecido com Elden Ring')"
                     style="background:#2a1f0e;border:1px solid #c8a84b44;color:#c8a84b;border-radius:20px;padding:4px 10px;font-size:11px;cursor:pointer;">⚔️ Parecido com Elden Ring</button>
+                <button onclick="chatSuggest('Quero comprar Baldur\'s Gate 3 em mídia digital')"
+                    style="background:#2a1f0e;border:1px solid #c8a84b44;color:#c8a84b;border-radius:20px;padding:4px 10px;font-size:11px;cursor:pointer;">🛒 Comprar pelo chat</button>
             </div>
 
             <!-- Input -->
@@ -584,6 +587,7 @@
     let chatHistory = [];
     let chatOpen = false;
     let chatConfig = null;
+    let dicaLoginAgenteMostrada = false;
 
     function toggleChat() {
         chatOpen = !chatOpen;
@@ -807,6 +811,27 @@
 
         try {
             if (!chatConfig) chatConfig = await carregarConfig();
+
+            // Desafio 3: cliente logado + agente publicado → checkout conversacional (POST /agent).
+            const usuario = typeof obterUsuarioLogado === 'function' ? obterUsuarioLogado() : null;
+            if (typeof agenteDisponivel === 'function' && agenteDisponivel(chatConfig, usuario)) {
+                const data = await chamarAgente({
+                    apiUrl: chatConfig.apiUrl,
+                    token: usuario.token,
+                    message,
+                    sessionId: obterSessaoAgente(),
+                });
+                document.getElementById(loadId)?.remove();
+                const resposta = data.response || 'O Oráculo não respondeu. Tente novamente.';
+                appendMessage('assistant', resposta);
+                if (data.order) anexarPedidoNoChat(data.order);
+                if (data.sources.length > 0) appendSources(data.sources);
+                // O agente guarda o histórico na sessão do AgentCore; aqui só para o fallback /chat.
+                chatHistory.push({ role: 'user', content: message });
+                chatHistory.push({ role: 'assistant', content: resposta });
+                return;
+            }
+
             const res = await fetch(`${chatConfig.apiUrl}/chat`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -824,9 +849,19 @@
 
             chatHistory.push({ role: 'user', content: message });
             chatHistory.push({ role: 'assistant', content: reply });
+
+            // Agente publicado, mas visitante sem login: avisa uma vez que dá para comprar pelo chat.
+            if (chatConfig.agentEnabled === true && !usuario && !dicaLoginAgenteMostrada && typeof MSG_DICA_LOGIN === 'string') {
+                dicaLoginAgenteMostrada = true;
+                appendMessage('assistant', MSG_DICA_LOGIN);
+            }
         } catch (err) {
             document.getElementById(loadId)?.remove();
-            appendMessage('assistant', 'Falha ao invocar o Oráculo. Verifique sua conexão e tente novamente.');
+            // Erros do agente (chamarAgente) já trazem mensagem pronta; o resto é falha de rede.
+            const msg = err && typeof err.status === 'number' && err.message
+                ? err.message
+                : 'Falha ao invocar o Oráculo. Verifique sua conexão e tente novamente.';
+            appendMessage('assistant', msg);
         }
     }
     </script>

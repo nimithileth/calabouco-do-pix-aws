@@ -6,6 +6,7 @@
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --forceExit"
   },
   "devDependencies": {
+    "@aws-sdk/client-bedrock-agentcore": "^3.1184.0",
     "@aws-sdk/client-bedrock-runtime": "^3.600.0",
     "@aws-sdk/client-dynamodb": "^3.600.0",
     "@aws-sdk/client-eventbridge": "^3.600.0",
@@ -17,6 +18,8 @@
   "jest": {
     "testEnvironment": "node",
     "transform": {},
-    "testMatch": ["**/__tests__/**/*.test.mjs"]
+    "testMatch": [
+      "**/__tests__/**/*.test.mjs"
+    ]
   }
 }

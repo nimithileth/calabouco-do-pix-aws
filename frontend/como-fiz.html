@@ -150,23 +150,28 @@
             <h2>Como o Calabouço foi construído</h2>
             <p>
                 O <strong>Calabouço do Pix</strong> é uma loja de jogos RPG 100% serverless na AWS,
-                desenvolvida em duas fases: o <strong>Desafio 1</strong> cobriu a base de comércio
-                serverless com eventos; os aprimoramentos seguintes adicionaram segurança, observabilidade,
-                GEO e, finalmente, o <strong>Desafio 2</strong> trouxe busca semântica e um chatbot RAG
-                com <strong>Amazon Bedrock</strong>.
+                desenvolvida em três fases: o <strong>Desafio 1</strong> cobriu a base de comércio
+                serverless com eventos; os aprimoramentos seguintes adicionaram segurança, observabilidade
+                e GEO; o <strong>Desafio 2</strong> trouxe busca semântica e um chatbot RAG
+                com <strong>Amazon Bedrock</strong>; e o <strong>Desafio 3</strong> juntou tudo num
+                <strong>agente de compras com checkout conversacional</strong>, feito com
+                <strong>Strands Agents SDK</strong> e hospedado no <strong>Amazon Bedrock AgentCore Runtime</strong>.
             </p>
             <p style="margin-top: 10px;">
                 Toda a infraestrutura é definida como código em
                 <strong>AWS CDK TypeScript</strong> — nenhum recurso criado manualmente no console.
-                836 testes automatizados (infra + backend + frontend) garantem que nada quebra a cada push.
+                966 testes automatizados (infra + backend + frontend + agente) garantem que nada quebra a cada push.
             </p>
             <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
                 <span class="cmf-tag">Node.js 22</span>
                 <span class="cmf-tag">AWS CDK</span>
                 <span class="cmf-tag">TypeScript</span>
                 <span class="cmf-tag">Amazon Bedrock</span>
+                <span class="cmf-tag">Strands Agents</span>
+                <span class="cmf-tag">Bedrock AgentCore</span>
+                <span class="cmf-tag">Python 3.12</span>
                 <span class="cmf-tag">GitHub Actions</span>
-                <span class="cmf-tag">Jest 836 testes</span>
+                <span class="cmf-tag">966 testes</span>
             </div>
         </div>
 
@@ -507,17 +512,114 @@ Lambda chatRag
             </p>
         </div>
 
+        <!-- ─── DESAFIO 3: AGENTE DE COMPRAS ──────────────────────────────── -->
+        <div class="cmf-section">
+            <h2>Desafio 3 — Agente de compras com checkout conversacional</h2>
+            <p>
+                O Desafio 3 roda num site separado (stack <code>CalaboucoDoPix-Desafio3</code>,
+                branch <code>desafio-3-concierge</code>), ao mesmo tempo que o site dos Desafios 1 e 2.
+                Logado, o cliente pede para comprar pelo chat do Oráculo, informa o e-mail ou o endereço
+                na conversa, confere o resumo e confirma. O agente cria o pedido usando as mesmas APIs
+                da loja.
+            </p>
+            <pre class="cmf-code">
+Chat do Oráculo (logado)
+    │  POST /agent + JWT do Cognito
+    ▼
+API Gateway ──▶ Lambda agentProxy
+    │  InvokeAgentRuntime (sessão = SHA-256 do usuário + aba)
+    ▼
+Amazon Bedrock AgentCore Runtime
+    │  Python 3.12 ARM64 · pacote .zip no S3 (sem Docker, sem ECR)
+    ▼
+Strands Agent (us.amazon.nova-pro-v1:0) com 4 ferramentas
+    ├── buscar_produtos          ──▶ GET /search       (busca semântica, Desafio 2)
+    ├── obter_detalhes_produto   ──▶ GET /products     (catálogo, Desafio 1)
+    ├── iniciar_checkout_digital ──▶ POST /orders ──▶ EventBridge ──▶ SQS ──▶ processOrder
+    │                                 └─ GET /orders/{id}: devolve as chaves geradas
+    └── iniciar_checkout_fisico  ──▶ POST /orders (endereço validado como no backend)
+            </pre>
+
+            <h3>Garantias que ficam no código, não no prompt</h3>
+            <ul>
+                <li><strong>Confirmação em duas etapas:</strong> o pedido só é criado se o mesmo resumo
+                    foi mostrado numa mensagem anterior. Se o modelo pular a etapa ou um dado mudar,
+                    a ferramenta devolve o resumo de novo.</li>
+                <li><strong>Idempotência:</strong> cada resumo tem uma <code>idempotencyKey</code>;
+                    repetir a confirmação depois de um 503 não duplica o pedido.</li>
+                <li><strong>Sessão presa ao usuário:</strong> outro usuário com o mesmo id de aba cai
+                    em outra sessão do AgentCore.</li>
+                <li><strong>Sem acesso direto a dados:</strong> o agente só pode chamar o modelo do
+                    Bedrock. Pedidos passam pelo HTTP API com o JWT do próprio cliente.</li>
+                <li><strong>Preço sempre do catálogo</strong> e card do pedido montado só com texto (sem XSS).</li>
+            </ul>
+
+            <h3>Amazon SES em sandbox</h3>
+            <p>
+                A conta AWS do bootcamp está com o SES em sandbox (<code>ProductionAccessEnabled: false</code>)
+                e sem identidades verificadas (<code>Identities: []</code>), então o envio real para
+                destinatários não verificados fica bloqueado. O <code>processOrder</code> trata isso sem
+                derrubar o pedido: grava <code>emailStatus: "simulated_or_failed"</code>, registra o e-mail
+                no CloudWatch com o destinatário mascarado, conclui o pedido sem mandar a mensagem para a
+                DLQ, e a chave ou o endereço aparecem no card do chat e em Meu Perfil.
+            </p>
+
+            <h3>Deploy atual</h3>
+            <ul>
+                <li>Loja (CloudFront): <code>https://d23mbrx3eukhl6.cloudfront.net</code></li>
+                <li>API (API Gateway): <code>https://211r2jpuf1.execute-api.us-east-1.amazonaws.com</code></li>
+                <li><code>config.json</code>: <code>agentEnabled: true</code> (o chat usa <code>POST /agent</code>)</li>
+            </ul>
+
+            <h3>Linha do tempo desta etapa</h3>
+            <ol>
+                <li><strong>Stack paralela:</strong> a mesma classe CDK virou duas stacks. A do Desafio 3
+                    ganha sufixo nos nomes físicos, CORS do próprio CloudFront e e-mail pelo SES, e o
+                    template da <code>InfraStack</code> não muda.</li>
+                <li><strong>Mídia digital e física:</strong> checkout com escolha de entrega, chaves
+                    <code>XXXX-XXXX-XXXX</code> por unidade e e-mail de melhor esforço.</li>
+                <li><strong>Primeiro deploy do zero falhou:</strong> <code>Unable to find Route by key
+                    POST /chat within the provided RouteSettings</code>. O CloudFormation criava o stage
+                    <code>$default</code> em paralelo com as rotas. A correção fez o stage depender de todas
+                    as rotas (só na stack do Desafio 3).</li>
+                <li><strong>Stack antiga em <code>DELETE_FAILED</code>:</strong> a tentativa que falhou
+                    deixou a stack presa; ela foi removida com <code>--retain-resources</code> antes do
+                    deploy novo, que chegou a <code>CREATE_COMPLETE</code>.</li>
+                <li><strong>Python para o agente:</strong> é o caminho documentado do Strands Agents SDK e
+                    do SDK do AgentCore (<code>BedrockAgentCoreApp</code>). A lógica de checkout ficou em
+                    módulos puros, testáveis sem rede e sem modelo.</li>
+                <li><strong>Pacote .zip ARM64, sem Docker:</strong> a máquina de desenvolvimento não tinha
+                    Docker. Em vez de imagem no ECR, o AgentCore recebe um .zip no S3 (direct code
+                    deployment) montado por <code>agent/build_package.py</code> com dependências já
+                    compiladas para Linux ARM64. O <code>pip --platform</code> comum falhou porque avalia
+                    os marcadores do Windows (puxava o <code>pywin32</code>); o <code>uv pip
+                    --python-platform</code> resolveu.</li>
+                <li><strong>Agente sem acesso direto a DynamoDB, EventBridge ou SES:</strong> todas as
+                    ações passam pelas rotas já protegidas e testadas da loja, com o JWT do cliente. Isso
+                    reaproveita a validação de preço, a idempotência e o fluxo de eventos do Desafio 1, e
+                    limita o estrago de uma resposta errada do modelo.</li>
+            </ol>
+        </div>
+
         <!-- ─── TESTES E LINKS ─────────────────────────────────────────────── -->
         <div class="cmf-section">
             <h2>Testes automatizados e documentação</h2>
             <p>
-                O projeto tem <strong>836 testes</strong> distribuídos em três suites
-                independentes, todos rodando no GitHub Actions a cada push ou pull
+                O projeto tem <strong>966 testes</strong> distribuídos em quatro suites
+                independentes. As três de Node rodam no GitHub Actions a cada push ou pull
                 request para <code>main</code>:
             </p>
             <ul style="margin-top: 10px;">
                 <li>
-                    <strong>Infra CDK (104 testes):</strong> valida cada recurso da stack
+                    <strong>Agente Python (56 testes):</strong> confirmação em duas etapas, leitura do
+                    endereço, totais em centavos, retentativa idempotente após 503, cliente HTTP da loja,
+                    isolamento de sessão e o contrato do AgentCore (<code>/ping</code> e
+                    <code>/invocations</code>) com o SDK real do Strands e do AgentCore.
+                </li>
+                <li>
+                    <strong>Infra CDK (121 testes):</strong> inclui o Runtime do AgentCore com pacote
+                    .zip Python 3.12 no S3, a rota <code>POST /agent</code> com JWT, IAM do agente só com
+                    Bedrock e a garantia de que a stack sem agente não muda. Valida cada recurso da stack
                     CloudFormation sintetizada — tabelas (com PITR), filas, Lambdas,
                     stage <code>$default</code> com throttling padrão e por rota,
                     concorrência reservada das Lambdas de IA, asset do frontend sem
@@ -529,7 +631,9 @@ Lambda chatRag
                     ResponseHeadersPolicy, alarmes, budget e Outputs.
                 </li>
                 <li>
-                    <strong>Backend (381 testes):</strong> testes unitários com mocks do
+                    <strong>Backend (418 testes):</strong> inclui o <code>agentProxy</code> (sessão
+                    presa ao usuário, erros e logs sem token) e os campos do pedido físico vindos do
+                    agente. Testes unitários com mocks do
                     AWS SDK para todas as 7 Lambdas — incluindo 401 em createOrder quando
                     o JWT não traz e-mail, 503 quando o EventBridge falha (inclusive com
                     <code>FailedEntryCount</code>), <code>idempotencyKey</code>, teto de 200
@@ -549,7 +653,8 @@ Lambda chatRag
                     (inclusive os <code>planos</code> do WoW).
                 </li>
                 <li>
-                    <strong>Frontend (351 testes):</strong> lógica de auth (JWT válido,
+                    <strong>Frontend (371 testes):</strong> inclui o chat usando <code>/agent</code>
+                    com login e <code>/chat</code> sem login, e o card do pedido sem XSS. Lógica de auth (JWT válido,
                     expirado e malformado, no <code>auth.js</code> real, que não usa mais
                     cópias das funções), mensagens amigáveis de login, logout completo pelos
                     dois botões "Sair", e-mail do header

@@ -1,9 +1,11 @@
 # 🏰 Calabouço do Pix — O Mercado Subterrâneo de RPG
 
-Loja de jogos RPG 100% serverless na AWS, com back-end orientado a eventos, infraestrutura em CDK TypeScript, busca semântica por IA e chatbot RAG com Amazon Bedrock.
+Loja de jogos RPG 100% serverless na AWS, com back-end orientado a eventos, infraestrutura em CDK TypeScript, busca semântica por IA, chatbot RAG com Amazon Bedrock e, no Desafio 3, um **agente de compras com checkout conversacional** feito com **Strands Agents SDK** e hospedado no **Amazon Bedrock AgentCore Runtime**.
 
-🔗 **Loja pública:** [https://d3eiz2ykv9d06r.cloudfront.net](https://d3eiz2ykv9d06r.cloudfront.net)  
-🔗 **Endpoint da API:** [https://bmue0jvxf4.execute-api.us-east-1.amazonaws.com](https://bmue0jvxf4.execute-api.us-east-1.amazonaws.com)
+| Ambiente | Loja (CloudFront) | API (API Gateway HTTP) |
+|---|---|---|
+| Desafios 1 e 2 (`main`, stack `InfraStack`) | [d3eiz2ykv9d06r.cloudfront.net](https://d3eiz2ykv9d06r.cloudfront.net) | `https://bmue0jvxf4.execute-api.us-east-1.amazonaws.com` |
+| Desafio 3 (`desafio-3-concierge`, stack `CalaboucoDoPix-Desafio3`) | [d23mbrx3eukhl6.cloudfront.net](https://d23mbrx3eukhl6.cloudfront.net) | `https://211r2jpuf1.execute-api.us-east-1.amazonaws.com` (com `POST /agent`, `agentEnabled: true`) |
 
 [![CI](https://github.com/nimithileth/calabouco-do-pix-aws/actions/workflows/ci.yml/badge.svg)](https://github.com/nimithileth/calabouco-do-pix-aws/actions/workflows/ci.yml)
 
@@ -206,22 +208,90 @@ O envio é de melhor esforço e acontece **depois** que o pedido foi confirmado.
 
 A permissão IAM é só `ses:SendEmail`, limitada às identidades da conta e à condição `ses:FromAddress` igual ao `SenderEmail`.
 
+### Agente de compras conversacional (Strands Agents + Amazon Bedrock AgentCore)
+
+O chat do Oráculo vira um agente que pesquisa, explica e **fecha a compra na conversa**, em mídia digital ou física. O agente reaproveita as entregas dos desafios anteriores: a busca semântica do Desafio 2 e o catálogo e os pedidos orientados a eventos do Desafio 1.
+
+```mermaid
+flowchart LR
+    Chat[Chat do Oráculo<br/>index.html + oraculo-agente.js] -->|POST /agent + JWT| APIGW[API Gateway HTTP]
+    APIGW --> Proxy[Lambda agentProxy.mjs]
+    Proxy -->|InvokeAgentRuntime<br/>sessão = SHA-256 de sub + aba| Runtime[AgentCore Runtime<br/>Python 3.12 ARM64, pacote .zip no S3]
+    Runtime --> Agente[Strands Agent<br/>us.amazon.nova-pro-v1:0]
+    Agente -->|buscar_produtos| Search[GET /search · Desafio 2]
+    Agente -->|obter_detalhes_produto| Products[GET /products · Desafio 1]
+    Agente -->|iniciar_checkout_digital / fisico<br/>com o JWT do cliente| Orders[POST /orders → EventBridge → SQS → processOrder]
+    Orders -->|chaves, emailStatus| Agente
+```
+
+| Peça | O que faz |
+|---|---|
+| `agent/` (Python 3.12) | Agente com **Strands Agents SDK** e modelo `us.amazon.nova-pro-v1:0` (perfil de inferência do Bedrock). `main.py` é o entrypoint do AgentCore (`BedrockAgentCoreApp`: `POST /invocations` e `GET /ping`). |
+| `agent/build_package.py` | Monta `agent/dist/` com o código e as dependências **já compiladas para Linux ARM64 / CPython 3.12** (`uv pip --python-platform aarch64-manylinux2014`). Sem Docker. |
+| AgentCore Runtime | **Direct code deployment**: o CDK zipa `agent/dist`, envia ao bucket de assets (S3) e cria o `AWS::BedrockAgentCore::Runtime` com `PYTHON_3_12` e entrypoint `main.py`. Não há imagem nem repositório ECR, o que mantém a proposta serverless mais enxuta. |
+| `backend/agentProxy.mjs` | Lambda da rota `POST /agent` (JWT do Cognito obrigatório, throttling 2 req/s, burst 5, alarme de erros). Valida a mensagem, prende a sessão ao usuário e chama `InvokeAgentRuntime`. |
+| `frontend/oraculo-agente.js` | Com login e `agentEnabled: true` no `config.json`, o chat usa `/agent` e mostra um card do pedido (número, total, chaves ou endereço), montado só com `textContent`. Sem login, o chat continua no RAG do `/chat`. |
+
+**As 4 ferramentas do agente** (`agent/calabouco_agent/tools.py`):
+
+| Ferramenta | Rota reaproveitada | Observação |
+|---|---|---|
+| `buscar_produtos(query)` | `GET /search` | Busca semântica com Titan Embeddings (Desafio 2) |
+| `obter_detalhes_produto(id)` | `GET /products` | Preço oficial, descrição, planos e DLCs |
+| `iniciar_checkout_digital(produto_id, email, ...)` | `POST /orders` + `GET /orders/{id}` | Cria o pedido digital, espera o `processOrder` e devolve as chaves geradas |
+| `iniciar_checkout_fisico(produto_id, nome, email, endereco_completo, ...)` | `POST /orders` | Lê o endereço escrito na conversa e valida no formato do backend; se faltar CEP, UF ou número, o agente pergunta só o que falta |
+
+**Garantias que ficam no código, não no prompt:**
+
+- **Confirmação em duas etapas:** a ferramenta só cria o pedido se o mesmo resumo (produto, entrega, e-mail, endereço e pagamento) foi mostrado numa mensagem **anterior**. Se o modelo pular a etapa ou algum dado mudar, a ferramenta devolve o resumo de novo e não cria nada.
+- **Idempotência:** cada resumo tem uma `idempotencyKey` (UUID) que vai para o `createOrder`. Repetir a confirmação depois de um 503 reaproveita a chave, sem pedido duplicado.
+- **Sessão presa ao usuário:** o `runtimeSessionId` é o SHA-256 do `sub` do JWT mais o id da aba. Outro usuário que mande o mesmo id cai em outra sessão do AgentCore.
+- **Preço sempre do catálogo:** o agente nunca envia preço; o `createOrder` recalcula tudo.
+- **Sem acesso direto a dados:** o role do Runtime só invoca o modelo pelo perfil de inferência configurado (condição `bedrock:InferenceProfileArn`). Não tem DynamoDB, EventBridge, SQS nem SES: tudo passa pelo HTTP API com o JWT do próprio cliente, que o API Gateway valida de novo.
+- **Token e dados pessoais fora dos logs:** o proxy e o agente logam só o nome do erro. O token só existe durante a mensagem e não é devolvido ao navegador.
+
+Para o pedido físico, `backend/delivery.mjs` aceita dois campos opcionais novos: `shippingAddress.recipientName` (nome do destinatário) e `contactEmail` (e-mail de confirmação; sem ele, vale o e-mail da conta). `deliveryEmail` continua exclusivo do digital.
+
+### Amazon SES em sandbox (limitação transparente)
+
+A conta AWS do bootcamp está com o SES em **sandbox** (`ProductionAccessEnabled: false`) e sem nenhuma identidade verificada (`Identities: []`). Nesse modo o SES só entrega para endereços verificados, então o envio real para o comprador fica bloqueado. O fluxo não quebra por isso:
+
+- o `processOrder` confirma o pedido e gera as chaves **antes** de tentar o e-mail;
+- a falha do SES vira `emailStatus: "simulated_or_failed"` no pedido, e o conteúdo do e-mail vai para o CloudWatch Logs com o destinatário mascarado e o endereço omitido;
+- a mensagem do SQS **não** volta para a fila nem vai para a DLQ;
+- a chave de ativação (digital) ou o endereço (físico) aparecem no **card do chat** e em **Meu Perfil > Meus pedidos**.
+
+Para envio real: verificar o remetente (`aws sesv2 create-email-identity --email-identity <email>`) e, em sandbox, cada destinatário; ou pedir acesso de produção ao SES.
+
 ### Como subir (rodar no CMD, com as credenciais SSO)
 
 Antes do primeiro deploy, no SES da região `us-east-1`, verifique o e-mail remetente. Em sandbox, verifique também os e-mails que vão receber (o do comprador no caso físico, o de entrega no digital).
 
 ```
+python -m pip install uv
+python agent\build_package.py
+
 cd infra
-npx cdk deploy CalaboucoDoPix-Desafio3 --require-approval never ^
+npx cdk deploy CalaboucoDoPix-Desafio3 -c agentcore=on --require-approval never ^
   --parameters CalaboucoDoPix-Desafio3:SenderEmail=remetente-verificado@seudominio.com ^
-  --parameters CalaboucoDoPix-Desafio3:AlertEmail=seu@email.com ^
-  --parameters CalaboucoDoPix-Desafio3:MonthlyBudgetUSD=10 ^
-  --parameters CalaboucoDoPix-Desafio3:BedrockModelId=amazon.nova-micro-v1:0
+  --parameters CalaboucoDoPix-Desafio3:AlertEmail=seu@email.com
 ```
 
+- `-c agentcore=on` liga o agente (Runtime, `agentProxy`, rota `POST /agent` e `agentEnabled` no `config.json`). Sem ele a stack fica sem o agente e o chat continua no RAG. O synth falha com uma mensagem clara se `agent/dist` não tiver sido gerado.
 - Passe sempre o nome da stack. `cdk deploy` sem nome tentaria publicar as duas, inclusive a `InfraStack`.
 - `SenderEmail` não tem valor padrão e precisa ser exatamente o e-mail verificado no SES.
+- Parâmetros opcionais: `MonthlyBudgetUSD`, `BedrockModelId` (chat RAG) e `AgentModelId` (agente, padrão `us.amazon.nova-pro-v1:0`).
 - Se o deploy falhar por limite de concorrência reservada da conta, acrescente `-c aiReservedConcurrency=off`.
+
+### Outputs do deploy atual
+
+| Output | Valor |
+|---|---|
+| `LojaPublicaURL` (CloudFront) | https://d23mbrx3eukhl6.cloudfront.net |
+| `ApiEndpointURL` (API Gateway) | https://211r2jpuf1.execute-api.us-east-1.amazonaws.com |
+| `ProductsTableName` | `CalaboucoProducts-Desafio3` |
+| `ShoppingAgentRuntimeArn` | `arn:aws:bedrock-agentcore:us-east-1:982421206873:runtime/calabouco_shopping_agent_Desafio3-GTqD2NHdfN` (status `READY`) |
+| `config.json` do site | `agentEnabled: true` |
 
 Depois do deploy, a tabela de produtos da stack nova está vazia. Carregue o catálogo (no CMD, na pasta `scripts`):
 
@@ -238,6 +308,9 @@ O deploy imprime `ApiEndpointURL`, `LojaPublicaURL` (o endereço do site novo) e
 - O e-mail de entrega é digitado pela pessoa. Com o cadastro aberto e o auto-confirm ligado, qualquer um pode pedir que o SES envie uma mensagem para um endereço qualquer. Em sandbox isso só alcança endereços verificados. Em produção seria preciso verificar o e-mail e limitar o volume.
 - `sitemap.xml`, `robots.txt`, `llms.txt`, o JSON-LD e as metatags do `index.html` ainda citam o domínio do Desafio 2. Isso não afeta o funcionamento do site novo.
 - Não há pagamento real: PIX e cartão são simulados.
+- O API Gateway corta a resposta em 30 s. O agente espera no máximo 6 s pelas chaves; se o `processOrder` demorar mais, o card mostra o pedido sem a chave e ela aparece em Meu Perfil. Resposta em streaming é o próximo passo.
+- O checkout conversacional compra um produto por vez (jogo ou plano de assinatura). DLCs continuam pelo carrinho do site.
+- O histórico da conversa fica na memória da sessão do AgentCore (até 15 min de inatividade). Não há AgentCore Memory de longo prazo.
 
 ---
 
@@ -341,7 +414,21 @@ calabouco-do-pix-aws/
 ├── .github/
 │   └── workflows/
 │       └── ci.yml              # CI: testa infra + backend + frontend + dry-runs
+├── agent/                      # Desafio 3: agente de compras (Strands Agents + AgentCore Runtime, Python 3.12)
+│   ├── main.py                 # entrypoint do AgentCore (BedrockAgentCoreApp: /invocations e /ping)
+│   ├── build_package.py        # monta agent/dist (.zip ARM64) sem Docker
+│   ├── requirements.txt        # strands-agents, bedrock-agentcore
+│   ├── calabouco_agent/
+│   │   ├── tools.py            # as 4 ferramentas (busca, detalhes, checkout digital e físico)
+│   │   ├── checkout.py         # confirmação em duas etapas, endereço, totais em centavos
+│   │   ├── store_api.py        # cliente HTTP das rotas da loja (biblioteca padrão)
+│   │   ├── runtime.py          # validação do payload e sessões por usuário
+│   │   ├── agent_factory.py    # Agent do Strands + BedrockModel
+│   │   ├── prompt.py
+│   │   └── config.py
+│   └── tests/                  # 56 testes (unittest), com o SDK real do Strands e do AgentCore
 ├── backend/                    # Lambdas Node.js (.mjs)
+│   ├── agentProxy.mjs          # Desafio 3: POST /agent (JWT) → InvokeAgentRuntime
 │   ├── autoConfirmUser.mjs     # preSignUp trigger, controlado por ALLOW_AUTO_CONFIRM
 │   ├── chatRag.mjs             # POST /chat — Bedrock RAG + anti-alucinação
 │   ├── delivery.mjs            # Desafio 3: valida mídia digital/física, gera key XXXX-XXXX-XXXX, monta e-mails
@@ -375,6 +462,7 @@ calabouco-do-pix-aws/
 │   ├── auth.js                 # obterUsuarioLogado com verificação de exp (JWT)
 │   ├── dungeon-extras.js
 │   ├── index.html              # Home com JSON-LD, OG, busca IA, chat Oráculo
+│   ├── oraculo-agente.js       # Desafio 3: chat → POST /agent e card do pedido
 │   ├── logo-sem-fundo.png
 │   ├── og-cover.jpeg
 │   ├── llms.txt
@@ -391,6 +479,7 @@ calabouco-do-pix-aws/
 │   ├── bin/infra.ts
 │   ├── lib/infra-stack.ts      # IAM Bedrock por ARN, throttling por rota, concorrência reservada, PITR, timeouts
 │   ├── test/infra.test.ts      # 104 testes
+│   ├── test/agente.test.ts     # 17 testes do agente (Runtime .zip, proxy, rota, IAM, config.json)
 │   └── package.json
 ├── scripts/                    # Scripts offline/batch
 │   ├── enrich-catalog.mjs      # Enriquece catálogo com Bedrock Nova Micro
@@ -436,7 +525,17 @@ node seed.mjs
 
 ## 🧪 Testes automatizados
 
-836 testes passando localmente e via GitHub Actions a cada push/PR para `main`.
+966 testes passando localmente. Os de Node (infra, backend e frontend) também rodam no GitHub Actions a cada push/PR para `main`.
+
+| Suíte | Testes | Comando |
+|---|---|---|
+| Infra CDK (`infra/`) | 121 | `node node_modules/jest/bin/jest.js --no-coverage --forceExit` |
+| Backend (`backend/`) | 418 | `node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --forceExit` |
+| Frontend (`frontend/__tests__/`) | 371 | `node node_modules/jest/bin/jest.js --no-coverage --forceExit` |
+| Agente Python (`agent/`) | 56 | `python -m unittest discover -s tests -t .` (com `pip install -r requirements.txt`) |
+| **Total** | **966** | |
+
+Estratégia de QA do Desafio 3: as decisões críticas (preço, confirmação, idempotência, validação de endereço e e-mail, isolamento de sessão) ficam em código determinístico e testado, fora do modelo. Os testes de contrato cobrem cada fronteira: payload do AgentCore (`/ping` e `/invocations` com o SDK real), schema das ferramentas que o modelo enxerga, proxy (`InvokeAgentRuntime`), roteamento do chat entre `/agent` e `/chat` com o código real da página, e o template CDK (o da `InfraStack` não muda). O que não é coberto por teste automatizado é a qualidade das respostas do modelo, avaliada manualmente.
 
 ### Pré-requisito (primeira vez)
 
@@ -447,7 +546,9 @@ cd ../frontend/__tests__ && npm install
 cd ../../scripts && npm install
 ```
 
-### Infra CDK (`infra/`) — 104 testes
+### Infra CDK (`infra/`) — 121 testes
+
+`agente.test.ts` (17): Runtime com `CodeConfiguration` (`PYTHON_3_12`, `main.py`, código no S3, sem ECR), nome válido, variáveis da loja, IAM só com Bedrock pelo perfil de inferência (sem DynamoDB/EventBridge/SES/SQS), synth falha sem `agent/dist`, `agentProxy` com timeout de 29 s e permissão `InvokeAgentRuntime`, `POST /agent` com JWT e throttling, stage dependendo das 7 rotas, alarme, Output, `agentEnabled` só na stack com agente, e nada disso sem `shoppingAgent`. `infra.test.ts` (104):
 
 ```bash
 cd infra
@@ -456,7 +557,9 @@ node node_modules/jest/bin/jest.js --no-coverage --forceExit
 
 Valida: DynamoDB (tabelas, GSI, PITR), SQS+DLQ, EventBridge, Cognito (trigger + `ALLOW_AUTO_CONFIRM`), 7 Lambdas (handlers, envs, timeout de `createOrder` e de `processOrder` abaixo do visibilityTimeout da fila), 6 rotas API, stage `$default` com throttling padrão e por rota (`POST /chat`, `GET /search`, com chaves conferidas contra os `RouteKey` reais), concorrência reservada da chatRag e da semanticSearch (padrão, `off` e valor inválido), S3, CloudFront, asset do frontend sem `__tests__`, ResponseHeadersPolicy, IAM Bedrock restrito por ARN, leitura+escrita da createOrder na tabela de pedidos, exatamente 7 alarmes (5xx com a métrica `5xx` do HTTP API e nenhum `5XXError`; invocações da chatRag), notificações do Budget, Outputs.
 
-### Backend (`backend/`) — 381 testes
+### Backend (`backend/`) — 418 testes
+
+Desafio 3 (37 novos): `agentProxy` (sessão presa ao usuário via SHA-256, 401/400/503, limpeza do pedido e das fontes, 429 em throttling, logs sem token/e-mail/ARN), `recipientName` e `contactEmail` no pedido físico, e-mail físico para o `contactEmail` com o destinatário omitido nos logs. Demais:
 
 ```bash
 cd backend
@@ -465,7 +568,9 @@ node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --for
 
 Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (401 sem e-mail no JWT, server-side pricing em centavos com PIX exato, sanitização de quantidade, limite de 50 itens e de 200 unidades, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo, body inválido → 400, `idempotencyKey` (reenvio, 409, chave inválida), 503 quando o `PutEvents` lança ou devolve `FailedEntryCount`/`ErrorCode`, log sem objeto do SDK nem e-mail), processOrder (SQS + idempotência + batch multi-record + uma chave por unidade), getOrders (JWT + 403 + log sanitizado + paginação por `LastEvaluatedKey`), getProducts, semanticSearch (cosseno + fallback + query vazia/controles sem chamar o Bedrock), chatRag (RAG + anti-alucinação + mismatch id/nome + empate e limite de preço + validação do histórico + body `null` → 400 + regex de preço que ignora "até 4 jogadores" + "mais caro" que ignora "mais características" + `stripInternalIds` sem corromper texto), catalogData (embeddings × `products.json`, `planos` do WoW), `Content-Type` com `charset=utf-8` nos handlers.
 
-### Frontend (`frontend/__tests__/`) — 351 testes
+### Frontend (`frontend/__tests__/`) — 371 testes
+
+Desafio 3 (20 novos, `oraculo-agente.test.js`): `sendChatMessage` real de `index.html` em jsdom usando `/agent` com login e `/chat` sem login, dica de login uma vez, card do pedido digital e físico, card sem XSS, sessão do agente na aba e limpa no logout. Demais:
 
 ```bash
 cd frontend/__tests__

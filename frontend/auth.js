@@ -141,7 +141,8 @@ const CHAVES_LOCAIS_LOGOUT = [
     'carrinhoCompras', 'carrinho', 'cart', 'calabouco_cupom',
     'calabouco_perfil', 'calabouco_historico',
 ];
-const CHAVES_SESSAO_LOGOUT = ['checkoutEmAndamento', 'checkoutIdempotencyKey'];
+// oraculoAgenteSessao: id da conversa com o agente de compras (oraculo-agente.js).
+const CHAVES_SESSAO_LOGOUT = ['checkoutEmAndamento', 'checkoutIdempotencyKey', 'oraculoAgenteSessao'];
 
 function limparSessaoECarrinho() {
     CHAVES_LOCAIS_LOGOUT.forEach(k => localStorage.removeItem(k));

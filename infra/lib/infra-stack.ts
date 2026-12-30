@@ -19,7 +19,23 @@ import * as snsSubscriptions from 'aws-cdk-lib/aws-sns-subscriptions';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as cloudwatchActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as agentcore from 'aws-cdk-lib/aws-bedrockagentcore';
+import * as fs from 'fs';
 import * as path from 'path';
+
+/**
+ * Pasta do pacote do agente (direct code deployment do AgentCore). Falha cedo, no synth, se o
+ * pacote não foi gerado: sem isso o Runtime subiria sem dependências e quebraria só na 1ª chamada.
+ */
+export function resolveAgentPackageDir(dir?: string): string {
+  const pasta = dir ?? path.join(__dirname, '../../agent/dist');
+  if (!fs.existsSync(path.join(pasta, 'main.py')) || !fs.existsSync(path.join(pasta, 'strands'))) {
+    throw new Error(
+      `Pacote do agente não encontrado em ${pasta}. Gere com: python agent/build_package.py`,
+    );
+  }
+  return pasta;
+}
 
 /**
  * Interpreta o contexto `aiReservedConcurrency`.
@@ -53,6 +69,17 @@ export interface InfraStackProps extends cdk.StackProps {
    * Padrão false para não alterar o template da InfraStack já em produção.
    */
   routeStageDependency?: boolean;
+  /**
+   * true: agente de compras (Strands Agents) no Amazon Bedrock AgentCore Runtime, Lambda agentProxy
+   * e rota POST /agent (checkout conversacional do Desafio 3). O Runtime usa direct code deployment:
+   * pacote .zip (Python 3.12, Linux ARM64) no S3, sem Docker nem ECR. Padrão false.
+   */
+  shoppingAgent?: boolean;
+  /**
+   * Pasta com o pacote pronto do agente (código + dependências ARM64), gerada por
+   * `python agent/build_package.py`. Padrão: agent/dist.
+   */
+  agentPackageDir?: string;
 }
 
 export class InfraStack extends cdk.Stack {
@@ -63,6 +90,7 @@ export class InfraStack extends cdk.Stack {
     const siteOriginFromDistribution = props?.siteOriginFromDistribution ?? false;
     const deliveryEmail = props?.deliveryEmail ?? false;
     const routeStageDependency = props?.routeStageDependency ?? false;
+    const shoppingAgent = props?.shoppingAgent ?? false;
 
     // A distribuição é criada depois da API; Lazy adia a resolução do domínio até o synth,
     // sem reordenar os constructs (o template legado não muda).
@@ -335,6 +363,8 @@ export class InfraStack extends cdk.Stack {
       cfnDefaultStage.routeSettings = {
         'POST /chat': { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 },
         'GET /search': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
+        // Agente de compras: cada mensagem pode chamar o Bedrock várias vezes (ferramentas).
+        ...(shoppingAgent ? { 'POST /agent': { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 } } : {}),
       };
     }
 
@@ -350,6 +380,72 @@ export class InfraStack extends cdk.Stack {
     // Rotas de IA — públicas (sem autenticação JWT)
     httpApi.addRoutes({ path: '/search', methods: [apigwv2.HttpMethod.GET], integration: new integrations.HttpLambdaIntegration('SemanticSearchIntegration', semanticSearchFn) });
     httpApi.addRoutes({ path: '/chat', methods: [apigwv2.HttpMethod.POST], integration: new integrations.HttpLambdaIntegration('ChatRagIntegration', chatRagFn) });
+
+    // ─── 7b. Agente de compras: Strands + Bedrock AgentCore (Desafio 3) ──────
+    //
+    // Chat (frontend) → POST /agent (JWT) → agentProxyFn → InvokeAgentRuntime → AgentCore Runtime
+    // (pacote .zip ARM64 de agent/dist no S3) → ferramentas Strands → este mesmo HTTP API:
+    // GET /search (Desafio 2), GET /products (Desafio 1) e POST /orders com o JWT do cliente.
+    // O agente não tem permissão de DynamoDB/EventBridge: só Bedrock (modelo) e as rotas públicas da loja.
+    let agentProxyFn: lambda.Function | undefined;
+    let agentRuntime: agentcore.Runtime | undefined;
+    if (shoppingAgent) {
+      const agentModelParam = new cdk.CfnParameter(this, 'AgentModelId', {
+        type: 'String',
+        default: 'us.amazon.nova-pro-v1:0',
+        allowedPattern: '^[a-z]{2,4}\\.[A-Za-z0-9.:-]+$',
+        description: 'Perfil de inferência do Amazon Bedrock usado pelo agente de compras (Strands)',
+      });
+
+      agentRuntime = new agentcore.Runtime(this, 'ShoppingAgentRuntime', {
+        // Nome aceita só [A-Za-z0-9_]: o sufixo "-Desafio3" vira "_Desafio3".
+        runtimeName: `calabouco_shopping_agent${nameSuffix.replace(/[^A-Za-z0-9_]/g, '_')}`,
+        description: 'Calabouco do Pix - agente de compras com checkout conversacional (Strands Agents)',
+        // Direct code deployment: o CDK zipa a pasta, envia ao bucket de assets (S3) e o Runtime
+        // executa `python main.py` em Python 3.12 / ARM64. Sem Docker nem ECR.
+        agentRuntimeArtifact: agentcore.AgentRuntimeArtifact.fromCodeAsset({
+          path: resolveAgentPackageDir(props?.agentPackageDir),
+          runtime: agentcore.AgentCoreRuntime.PYTHON_3_12,
+          entrypoint: ['main.py'],
+        }),
+        environmentVariables: {
+          STORE_API_URL: httpApi.apiEndpoint,
+          STORE_URL: allowedOriginParam ? allowedOriginParam.valueAsString : storeUrl,
+          AGENT_MODEL_ID: agentModelParam.valueAsString,
+          // Espera do processOrder (SQS) para devolver as chaves no chat. Abaixo dos 29 s do proxy.
+          ORDER_POLL_SECONDS: '6',
+        },
+      });
+
+      // Converse/ConverseStream via perfil de inferência: o perfil + os modelos que ele roteia,
+      // e só quando a chamada vem por ESTE perfil (condição bedrock:InferenceProfileArn).
+      const inferenceProfileArn = `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${agentModelParam.valueAsString}`;
+      agentRuntime.addToRolePolicy(new iam.PolicyStatement({
+        actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+        resources: [inferenceProfileArn],
+      }));
+      agentRuntime.addToRolePolicy(new iam.PolicyStatement({
+        actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+        resources: ['arn:aws:bedrock:*::foundation-model/*'],
+        conditions: { StringEquals: { 'bedrock:InferenceProfileArn': inferenceProfileArn } },
+      }));
+
+      agentProxyFn = new lambda.Function(this, 'AgentProxyFn', {
+        runtime: lambda.Runtime.NODEJS_22_X,
+        handler: 'agentProxy.handler',
+        code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
+        // Abaixo do limite de 30 s da integração do HTTP API.
+        timeout: cdk.Duration.seconds(29),
+        memorySize: 256,
+        reservedConcurrentExecutions: aiReservedConcurrency,
+        environment: { AGENT_RUNTIME_ARN: agentRuntime.agentRuntimeArn },
+      });
+      agentRuntime.grantInvokeRuntime(agentProxyFn);
+
+      // Com JWT: o agente cria pedidos em nome do cliente, então só usuário logado conversa com ele.
+      // Visitante sem login continua no /chat (RAG do Desafio 2).
+      httpApi.addRoutes({ path: '/agent', methods: [apigwv2.HttpMethod.POST], integration: new integrations.HttpLambdaIntegration('AgentProxyIntegration', agentProxyFn), authorizer });
+    }
 
     // O stage usa routeSettings com as chaves 'POST /chat' e 'GET /search'. Num deploy do zero o
     // CloudFormation cria o stage em paralelo com as rotas, e o routeSettings falha se a rota ainda
@@ -398,6 +494,8 @@ export class InfraStack extends cdk.Stack {
           userPoolId: userPool.userPoolId,
           clientId: userPoolClient.userPoolClientId,
           region: this.region,
+          // O chat do Oráculo só usa POST /agent quando a rota existe.
+          ...(shoppingAgent ? { agentEnabled: true } : {}),
         }),
       ],
       destinationBucket: siteBucket,
@@ -458,8 +556,12 @@ export class InfraStack extends cdk.Stack {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
 
-    [dlqAlarm, processOrderErrorsAlarm, createOrderErrorsAlarm, semanticSearchErrorsAlarm, chatRagErrorsAlarm, api5xxAlarm, chatRagInvocationsAlarm]
-      .forEach((a) => a.addAlarmAction(snsAction));
+    const agentProxyErrorsAlarm = agentProxyFn
+      ? makeErrorAlarm('AgentProxyErrorsAlarm', 'CalaboucoAgentProxyErrors', agentProxyFn)
+      : undefined;
+
+    [dlqAlarm, processOrderErrorsAlarm, createOrderErrorsAlarm, semanticSearchErrorsAlarm, chatRagErrorsAlarm, api5xxAlarm, chatRagInvocationsAlarm, agentProxyErrorsAlarm]
+      .forEach((a) => a?.addAlarmAction(snsAction));
 
     // ─── 10. AWS Budget ───────────────────────────────────────────────────────
 
@@ -502,6 +604,9 @@ export class InfraStack extends cdk.Stack {
     // Só na stack sufixada, para não alterar o template da InfraStack.
     if (nameSuffix) {
       new cdk.CfnOutput(this, 'ProductsTableName', { value: productsTable.tableName });
+    }
+    if (agentRuntime) {
+      new cdk.CfnOutput(this, 'ShoppingAgentRuntimeArn', { value: agentRuntime.agentRuntimeArn });
     }
   }
 }

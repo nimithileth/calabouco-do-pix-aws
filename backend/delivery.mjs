@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 
 export const MSG_DELIVERY_TYPE = 'deliveryType inválido: use "digital" ou "physical".';
 export const MSG_EMAIL = "deliveryEmail inválido.";
+export const MSG_CONTACT_EMAIL = "contactEmail inválido.";
 export const MSG_ENDERECO = "Endereço de entrega inválido: informe rua e número, bairro, cidade, estado (UF) e CEP.";
 
 const UFS = new Set([
@@ -51,8 +52,13 @@ function normalizarEndereco(addr) {
         ? ""
         : normalizarTexto(addr.complement);
 
+    // Nome do destinatário: opcional (o checkout do site não envia; o agente de compras envia).
+    const temDestinatario = addr.recipientName !== undefined && addr.recipientName !== null;
+    const recipientName = temDestinatario ? normalizarTexto(addr.recipientName) : "";
+
     if (street === null || neighborhood === null || city === null || stateBruto === null
-        || zipBruto === null || complement === null) return null;
+        || zipBruto === null || complement === null || recipientName === null) return null;
+    if (temDestinatario && (recipientName.length < 2 || recipientName.length > 80)) return null;
     if (street.length < 3 || street.length > 120) return null;
     if (complement.length > 60) return null;
     if (neighborhood.length < 2 || neighborhood.length > 80) return null;
@@ -64,8 +70,11 @@ function normalizarEndereco(addr) {
     const cep = CEP_RE.exec(zipBruto);
     if (!cep) return null;
 
-    // Whitelist: só estes 6 campos são gravados.
-    return { street, complement, neighborhood, city, state, zipCode: `${cep[1]}-${cep[2]}` };
+    // Whitelist: só estes 6 campos (mais o destinatário, quando informado) são gravados.
+    return {
+        street, complement, neighborhood, city, state, zipCode: `${cep[1]}-${cep[2]}`,
+        ...(temDestinatario ? { recipientName } : {}),
+    };
 }
 
 /**
@@ -82,7 +91,14 @@ export function validarEntrega(body) {
     if (tipo === "physical") {
         const shippingAddress = normalizarEndereco(body.shippingAddress);
         if (!shippingAddress) return { ok: false, message: MSG_ENDERECO };
-        return { ok: true, entrega: { deliveryType: "physical", shippingAddress } };
+        // deliveryEmail continua exclusivo do digital (ignorado aqui). contactEmail é opcional
+        // (agente de compras): sem ele, a confirmação vai para o e-mail da conta (JWT).
+        if (body.contactEmail === undefined || body.contactEmail === null) {
+            return { ok: true, entrega: { deliveryType: "physical", shippingAddress } };
+        }
+        const contactEmail = normalizarEmail(body.contactEmail);
+        if (!contactEmail) return { ok: false, message: MSG_CONTACT_EMAIL };
+        return { ok: true, entrega: { deliveryType: "physical", shippingAddress, contactEmail } };
     }
     return { ok: false, message: MSG_DELIVERY_TYPE };
 }
@@ -158,8 +174,12 @@ export function montarEmailFisico(pedido, { redigirEndereco = false } = {}) {
         `Total: ${formatarReais(pedido.totalFinal)}`,
         "",
         `Seus produtos serão enviados para o endereço: ${endereco}`,
+        ...(pedido.shippingAddress.recipientName && !redigirEndereco
+            ? [`Destinatário: ${pedido.shippingAddress.recipientName}`]
+            : []),
         "",
         "Avisaremos quando o pedido sair para entrega.",
     ].join("\n");
-    return { to: pedido.userEmail, subject: `Pedido #${numero} confirmado - Calabouço do Pix`, text };
+    // contactEmail é opcional (informado no chat do agente); sem ele, o e-mail da conta.
+    return { to: pedido.contactEmail || pedido.userEmail, subject: `Pedido #${numero} confirmado - Calabouço do Pix`, text };
 }
