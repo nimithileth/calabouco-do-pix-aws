@@ -14,7 +14,7 @@ def build_agent(settings: Settings, session: CheckoutSession, api: StoreApi):
     from strands import Agent
     from strands.models import BedrockModel
 
-    tools = ShoppingTools(api, session, store_url=settings.store_url, poll_seconds=settings.order_poll_seconds)
+    tools = ShoppingTools(api, session, store_url=settings.store_url)
     model = BedrockModel(
         model_id=settings.model_id,
         region_name=settings.region,

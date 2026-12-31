@@ -199,9 +199,14 @@ class CheckoutSession:
     pendentes: dict = field(default_factory=dict)
     pedido_do_turno: dict | None = None
     produtos_do_turno: list = field(default_factory=list)
+    # id -> nome de todo produto que as ferramentas devolveram nesta sessão (valida links da resposta).
+    produtos_conhecidos: dict = field(default_factory=dict)
+    # Nomes das ferramentas chamadas no turno atual (só para log/observabilidade).
+    ferramentas_do_turno: list = field(default_factory=list)
 
     def iniciar_turno(self, *, token: str | None, user_email: str | None) -> None:
         self.turno += 1
+        self.ferramentas_do_turno = []
         self.token = token
         if user_email:
             self.user_email = user_email
@@ -225,7 +230,14 @@ class CheckoutSession:
     def concluir(self, tipo: str) -> None:
         self.pendentes.pop(tipo, None)
 
+    def conhecer(self, produtos: list[dict]) -> None:
+        """Registra produtos reais devolvidos pelas ferramentas (sem virar card no chat)."""
+        for p in produtos:
+            if p.get("id") is not None and isinstance(p.get("nome"), str):
+                self.produtos_conhecidos[str(p.get("id"))] = p["nome"]
+
     def anotar_produtos(self, produtos: list[dict], store_url: str) -> None:
+        self.conhecer(produtos)
         for p in produtos:
             if any(x["id"] == p.get("id") for x in self.produtos_do_turno):
                 continue

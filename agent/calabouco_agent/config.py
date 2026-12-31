@@ -42,8 +42,6 @@ class Settings:
     model_id: str
     region: str
     http_timeout: float = 10.0
-    # Tempo máximo esperando o processOrder (SQS) confirmar o pedido e gerar as chaves.
-    order_poll_seconds: float = 8.0
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -53,14 +51,4 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     store_url = _url_https("STORE_URL", env.get("STORE_URL"), permitir_http_local=True)
     model_id = (env.get("AGENT_MODEL_ID") or DEFAULT_MODEL_ID).strip()
     region = (env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION") or DEFAULT_REGION).strip()
-    try:
-        poll = float(env.get("ORDER_POLL_SECONDS", "8"))
-    except ValueError as exc:
-        raise ConfigError("ORDER_POLL_SECONDS inválido.") from exc
-    return Settings(
-        api_url=api_url,
-        store_url=store_url,
-        model_id=model_id,
-        region=region,
-        order_poll_seconds=max(0.0, min(poll, 20.0)),
-    )
+    return Settings(api_url=api_url, store_url=store_url, model_id=model_id, region=region)

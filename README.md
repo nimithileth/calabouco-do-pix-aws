@@ -238,8 +238,43 @@ flowchart LR
 |---|---|---|
 | `buscar_produtos(query)` | `GET /search` | Busca semântica com Titan Embeddings (Desafio 2) |
 | `obter_detalhes_produto(id)` | `GET /products` | Preço oficial, descrição, planos e DLCs |
-| `iniciar_checkout_digital(produto_id, email, ...)` | `POST /orders` + `GET /orders/{id}` | Cria o pedido digital, espera o `processOrder` e devolve as chaves geradas |
-| `iniciar_checkout_fisico(produto_id, nome, email, endereco_completo, ...)` | `POST /orders` | Lê o endereço escrito na conversa e valida no formato do backend; se faltar CEP, UF ou número, o agente pergunta só o que falta |
+| `iniciar_checkout_digital(produto_id, email, ...)` | `POST /orders` (`pagamentoPosterior: true`) | Cria o pedido digital `AGUARDANDO_PAGAMENTO`; a chave sai depois do pagamento |
+| `iniciar_checkout_fisico(produto_id, nome, email, endereco_completo, ...)` | `POST /orders` (`pagamentoPosterior: true`) | Lê o endereço escrito na conversa e valida no formato do backend; se faltar CEP, UF ou número, o agente pergunta só o que falta |
+
+`buscar_produtos` completa cada resultado com os metadados auditados do catálogo (`modos`, `estiloDeCombate`, `tags`) e marca `atende_ao_pedido`: se o cliente pede "por turnos", "co-op", "PvP", "single-player" ou "mundo aberto", o resultado que não atende vem com `atende_ao_pedido: false` e não vira card no chat. Exemplos: Dark Souls III não é por turnos; Skyrim não tem multiplayer. Se nada atende, a ferramenta manda o agente dizer isso com transparência e oferecer as alternativas mais próximas.
+
+### Pagamento fora do chat (cartão e PIX)
+
+Dados de cartão nunca passam pelo modelo, pelo histórico da sessão nem pelos logs:
+
+- **Barreira em três camadas:** `oraculo-agente.js` (não envia a mensagem), `agentProxy.mjs` (responde sem chamar o AgentCore) e `runtime.py` do agente (recusa antes do Strands). Todas detectam 13 a 19 dígitos seguidos, com espaço, ponto ou hífen entre eles; CEP, CPF e telefone não chegam a 13 dígitos.
+- **Pedido aguardando pagamento:** depois da confirmação do resumo, o agente cria o pedido com `pagamentoPosterior: true`. O `createOrder` grava `status: "AGUARDANDO_PAGAMENTO"` e **não** publica o evento (sem chaves e sem e-mail ainda).
+- **Cartão:** o chat mostra o botão **"Clique aqui para finalizar a sua compra"**, que abre `checkout.html?pedido=<id>`. A página (`pagamento-pedido.js`) busca o pedido no `GET /orders/{id}`, mostra o total calculado no servidor, valida o cartão fictício só no navegador, apaga os campos e chama `POST /orders/{id}/pagamento` apenas com `{ "metodoPagamento": "cartao" }`.
+- **PIX:** o chat mostra um card com o mesmo visual do checkout da loja: selo **PIX 5% OFF** com o desconto já aplicado, QR Code com o castelo 🏰, **CHAVE PIX (FICTÍCIA)** `calabouco-do-pix@dungeon.com` com o botão **COPIAR**, a legenda "Escaneie o QR Code ou copie a chave." e o botão amarelo **CONFIRMAR PAGAMENTO VIA PIX**. O botão chama a mesma rota e, quando o `processOrder` confirma, troca o card pela chave digital ou pelo resumo do envio físico.
+- **`backend/confirmPayment.mjs`** (`POST /orders/{orderId}/pagamento`, JWT): confere dono e método do pedido, passa `AGUARDANDO_PAGAMENTO → PENDING` com escrita condicional, marca `pagamentoSimulado: true` e publica o mesmo `OrderCreated` do checkout do site. Daí em diante é o fluxo do Desafio 1 (EventBridge → SQS → `processOrder`). Repetir a confirmação é seguro.
+- Pedidos ainda não pagos aparecem em Meu Perfil com o link "Finalizar pagamento"; os pagos mostram as chaves (digital) ou a cidade de envio (físico).
+
+### Sem raciocínio interno no chat
+
+O Amazon Nova às vezes escreve o raciocínio em `<thinking>...</thinking>` antes da resposta. O texto passa por `remover_raciocinio` no agente (`runtime.py` e `main.py`), por `removerRaciocinio` no `agentProxy.mjs` e de novo no `oraculo-agente.js`: blocos `<thinking>`/`<reasoning>` (qualquer caixa, com quebras de linha, até sem a tag de fechamento) são removidos e o texto é aparado. O system prompt também manda responder sempre em português do Brasil, mesmo quando o cliente escreve em outro idioma, e nunca mostrar tags XML ou raciocínio.
+
+### Sem jogo inventado
+
+No teste no ar, uma pergunta em inglês fez o modelo responder em inglês, sem chamar `buscar_produtos`, e citar jogos que a loja não vende (Disgaea 6 e Persona 5 Royal) com links para ids de outros jogos. Agora `agent/calabouco_agent/guardrail.py` confere toda resposta antes de ela sair do Runtime, sem LLM:
+
+1. cada link `produto.html?id=N` precisa ter id e nome de um produto que as ferramentas devolveram na sessão (pega id trocado);
+2. nome em **negrito** (o prompt reserva negrito para jogos e preços) precisa ser um produto devolvido pelas ferramentas ou algo que o próprio cliente escreveu;
+3. jogo do catálogo citado pelo nome, com ou sem link, exige que ele tenha sido consultado com `buscar_produtos`/`obter_detalhes_produto` na sessão;
+4. títulos populares que a loja não vende (Persona, Final Fantasy, Disgaea etc.) só podem aparecer se o cliente perguntou deles;
+5. resposta em inglês ou espanhol é barrada: a loja responde sempre em português do Brasil (cada mensagem vai ao modelo com um lembrete de idioma).
+
+Negrito de ênfase comum ("**três opções**") não é tratado como nome de jogo, e numerais romanos e arábicos se equivalem ("Original Sin II" = "Original Sin 2"). Esses dois falsos positivos apareceram no primeiro teste no ar, quando respostas corretas caíram no aviso seguro. O log registra o motivo de cada reprovação (só nomes de jogos, nunca a mensagem do cliente).
+
+O catálogo vem de `GET /products` (cache de 60 s). Se alguma regra falhar, o agente recebe a lista de problemas e responde de novo uma vez; se insistir, o cliente recebe um aviso seguro em vez da sugestão. O log do Runtime registra as ferramentas chamadas em cada turno (`ferramentas=buscar_produtos`). Limite: um jogo inventado em texto corrido, sem negrito e fora da lista da regra 4, não é detectável sem LLM e depende do prompt.
+
+### Catálogo auditado na Steam
+
+As tags, os modos e o estilo de combate dos 20 jogos foram conferidos na página oficial de cada um na Steam (categorias da loja como Single-player, Online Co-op e PvP, gêneros e tags de usuários); World of Warcraft, que não está na Steam, foi conferido em worldofwarcraft.blizzard.com. A fonte de verdade é `scripts/catalog-metadata.mjs`, que atualiza `scripts/products.json` e `backend/data/products-enriched.json`; depois os embeddings e o JSON-LD são gerados de novo e o catálogo é gravado na tabela `CalaboucoProducts-Desafio3`. O enriquecimento antigo, gerado por LLM, tinha erros como Baldur's Gate 1 e 2 com "combate em turnos" (são tempo real com pausa), Tyranny e Dragon Age: Origins como "RPG de ação", dificuldade "muito alta" em jogos com dificuldade ajustável e tags concatenadas numa string só.
 
 **Garantias que ficam no código, não no prompt:**
 
@@ -247,6 +282,7 @@ flowchart LR
 - **Idempotência:** cada resumo tem uma `idempotencyKey` (UUID) que vai para o `createOrder`. Repetir a confirmação depois de um 503 reaproveita a chave, sem pedido duplicado.
 - **Sessão presa ao usuário:** o `runtimeSessionId` é o SHA-256 do `sub` do JWT mais o id da aba. Outro usuário que mande o mesmo id cai em outra sessão do AgentCore.
 - **Preço sempre do catálogo:** o agente nunca envia preço; o `createOrder` recalcula tudo.
+- **Pagamento fora do modelo:** o agente cria o pedido aguardando pagamento e nunca recebe dados de cartão (detalhes abaixo).
 - **Sem acesso direto a dados:** o role do Runtime só invoca o modelo pelo perfil de inferência configurado (condição `bedrock:InferenceProfileArn`). Não tem DynamoDB, EventBridge, SQS nem SES: tudo passa pelo HTTP API com o JWT do próprio cliente, que o API Gateway valida de novo.
 - **Token e dados pessoais fora dos logs:** o proxy e o agente logam só o nome do erro. O token só existe durante a mensagem e não é devolvido ao navegador.
 
@@ -259,7 +295,7 @@ A conta AWS do bootcamp está com o SES em **sandbox** (`ProductionAccessEnabled
 - o `processOrder` confirma o pedido e gera as chaves **antes** de tentar o e-mail;
 - a falha do SES vira `emailStatus: "simulated_or_failed"` no pedido, e o conteúdo do e-mail vai para o CloudWatch Logs com o destinatário mascarado e o endereço omitido;
 - a mensagem do SQS **não** volta para a fila nem vai para a DLQ;
-- a chave de ativação (digital) ou o endereço (físico) aparecem no **card do chat** e em **Meu Perfil > Meus pedidos**.
+- a chave de ativação (digital) ou o resumo do envio (físico) aparecem no **card do chat** depois do pagamento e em **Meu Perfil** (histórico de pedidos).
 
 Para envio real: verificar o remetente (`aws sesv2 create-email-identity --email-identity <email>`) e, em sandbox, cada destinatário; ou pedir acesso de produção ao SES.
 
@@ -308,7 +344,9 @@ O deploy imprime `ApiEndpointURL`, `LojaPublicaURL` (o endereço do site novo) e
 - O e-mail de entrega é digitado pela pessoa. Com o cadastro aberto e o auto-confirm ligado, qualquer um pode pedir que o SES envie uma mensagem para um endereço qualquer. Em sandbox isso só alcança endereços verificados. Em produção seria preciso verificar o e-mail e limitar o volume.
 - `sitemap.xml`, `robots.txt`, `llms.txt`, o JSON-LD e as metatags do `index.html` ainda citam o domínio do Desafio 2. Isso não afeta o funcionamento do site novo.
 - Não há pagamento real: PIX e cartão são simulados.
-- O API Gateway corta a resposta em 30 s. O agente espera no máximo 6 s pelas chaves; se o `processOrder` demorar mais, o card mostra o pedido sem a chave e ela aparece em Meu Perfil. Resposta em streaming é o próximo passo.
+- O API Gateway corta a resposta em 30 s. Resposta em streaming é o próximo passo.
+- O pagamento é simulado: a página de checkout valida o cartão fictício e descarta os dados, e o PIX é confirmado pelo botão do card. Não há gateway de pagamento real.
+- A filtragem de recomendações cobre as restrições explícitas (por turnos, co-op, PvP, single-player, mundo aberto). Pedidos mais subjetivos dependem do modelo e do prompt.
 - O checkout conversacional compra um produto por vez (jogo ou plano de assinatura). DLCs continuam pelo carrinho do site.
 - O histórico da conversa fica na memória da sessão do AgentCore (até 15 min de inatividade). Não há AgentCore Memory de longo prazo.
 
@@ -423,12 +461,14 @@ calabouco-do-pix-aws/
 │   │   ├── checkout.py         # confirmação em duas etapas, endereço, totais em centavos
 │   │   ├── store_api.py        # cliente HTTP das rotas da loja (biblioteca padrão)
 │   │   ├── runtime.py          # validação do payload e sessões por usuário
+│   │   ├── sanitize.py         # remove <thinking> e barra número de cartão
 │   │   ├── agent_factory.py    # Agent do Strands + BedrockModel
 │   │   ├── prompt.py
 │   │   └── config.py
-│   └── tests/                  # 56 testes (unittest), com o SDK real do Strands e do AgentCore
+│   └── tests/                  # 90 testes (unittest), com o SDK real do Strands e do AgentCore
 ├── backend/                    # Lambdas Node.js (.mjs)
-│   ├── agentProxy.mjs          # Desafio 3: POST /agent (JWT) → InvokeAgentRuntime
+│   ├── agentProxy.mjs          # Desafio 3: POST /agent (JWT) → InvokeAgentRuntime; barra cartão e <thinking>
+│   ├── confirmPayment.mjs      # Desafio 3: POST /orders/{id}/pagamento (pagamento simulado → OrderCreated)
 │   ├── autoConfirmUser.mjs     # preSignUp trigger, controlado por ALLOW_AUTO_CONFIRM
 │   ├── chatRag.mjs             # POST /chat — Bedrock RAG + anti-alucinação
 │   ├── delivery.mjs            # Desafio 3: valida mídia digital/física, gera key XXXX-XXXX-XXXX, monta e-mails
@@ -462,7 +502,8 @@ calabouco-do-pix-aws/
 │   ├── auth.js                 # obterUsuarioLogado com verificação de exp (JWT)
 │   ├── dungeon-extras.js
 │   ├── index.html              # Home com JSON-LD, OG, busca IA, chat Oráculo
-│   ├── oraculo-agente.js       # Desafio 3: chat → POST /agent e card do pedido
+│   ├── oraculo-agente.js       # Desafio 3: chat → POST /agent, card do cartão (link) e card do PIX
+│   ├── pagamento-pedido.js     # Desafio 3: checkout.html?pedido=<id> (pagamento com cartão fora do chat)
 │   ├── logo-sem-fundo.png
 │   ├── og-cover.jpeg
 │   ├── llms.txt
@@ -479,12 +520,13 @@ calabouco-do-pix-aws/
 │   ├── bin/infra.ts
 │   ├── lib/infra-stack.ts      # IAM Bedrock por ARN, throttling por rota, concorrência reservada, PITR, timeouts
 │   ├── test/infra.test.ts      # 104 testes
-│   ├── test/agente.test.ts     # 17 testes do agente (Runtime .zip, proxy, rota, IAM, config.json)
+│   ├── test/agente.test.ts     # 18 testes do agente (Runtime .zip, proxy, rotas, IAM, config.json)
 │   └── package.json
 ├── scripts/                    # Scripts offline/batch
 │   ├── enrich-catalog.mjs      # Enriquece catálogo com Bedrock Nova Micro
 │   ├── generate-embeddings.mjs # Gera vetores Titan Embed
 │   ├── generate-jsonld.mjs     # Injeta JSON-LD no index.html
+│   ├── catalog-metadata.mjs    # Desafio 3: modos, combate e tags auditados na Steam (fonte de verdade)
 │   ├── products.json           # Catálogo fonte
 │   └── seed.mjs                # Popula DynamoDB
 └── README.md
@@ -525,15 +567,17 @@ node seed.mjs
 
 ## 🧪 Testes automatizados
 
-966 testes passando localmente. Os de Node (infra, backend e frontend) também rodam no GitHub Actions a cada push/PR para `main`.
+1.042 testes passando localmente. Os de Node (infra, backend e frontend) também rodam no GitHub Actions a cada push/PR para `main`.
 
 | Suíte | Testes | Comando |
 |---|---|---|
-| Infra CDK (`infra/`) | 121 | `node node_modules/jest/bin/jest.js --no-coverage --forceExit` |
-| Backend (`backend/`) | 418 | `node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --forceExit` |
-| Frontend (`frontend/__tests__/`) | 371 | `node node_modules/jest/bin/jest.js --no-coverage --forceExit` |
-| Agente Python (`agent/`) | 56 | `python -m unittest discover -s tests -t .` (com `pip install -r requirements.txt`) |
-| **Total** | **966** | |
+| Infra CDK (`infra/`) | 122 | `node node_modules/jest/bin/jest.js --no-coverage --forceExit` |
+| Backend (`backend/`) | 445 | `node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --forceExit` |
+| Frontend (`frontend/__tests__/`) | 385 | `node node_modules/jest/bin/jest.js --no-coverage --forceExit` |
+| Agente Python (`agent/`) | 90 | `python -m unittest discover -s tests -t .` (com `pip install -r requirements.txt`) |
+| **Total** | **1.042** | |
+
+Novos nesta rodada: remoção de `<thinking>` (inglês, maiúsculas, quebras de linha, tag sem fechamento) no agente, no proxy e no navegador; conferência anti-alucinação (`test_guardrail.py`: a resposta real que vazou no ar, id trocado, nome inventado sem link, jogo citado sem busca, resposta em inglês, rótulos do checkout que não são jogos) com correção e aviso seguro; bloqueio de número de cartão nas três camadas sem chamar o modelo nem logar; `atende_ao_pedido` (Dark Souls III não passa como "por turnos", Skyrim não passa como "multiplayer"); metadados auditados de todos os 20 jogos; `createOrder` com `pagamentoPosterior`; `confirmPayment` (dono, método, idempotência, corrida, 503, dados de cartão ignorados); card do cartão com o link do checkout, card do PIX com QR, chave, COPIAR e confirmação; e a página `checkout.html?pedido=`.
 
 Estratégia de QA do Desafio 3: as decisões críticas (preço, confirmação, idempotência, validação de endereço e e-mail, isolamento de sessão) ficam em código determinístico e testado, fora do modelo. Os testes de contrato cobrem cada fronteira: payload do AgentCore (`/ping` e `/invocations` com o SDK real), schema das ferramentas que o modelo enxerga, proxy (`InvokeAgentRuntime`), roteamento do chat entre `/agent` e `/chat` com o código real da página, e o template CDK (o da `InfraStack` não muda). O que não é coberto por teste automatizado é a qualidade das respostas do modelo, avaliada manualmente.
 
@@ -546,9 +590,9 @@ cd ../frontend/__tests__ && npm install
 cd ../../scripts && npm install
 ```
 
-### Infra CDK (`infra/`) — 121 testes
+### Infra CDK (`infra/`) — 122 testes
 
-`agente.test.ts` (17): Runtime com `CodeConfiguration` (`PYTHON_3_12`, `main.py`, código no S3, sem ECR), nome válido, variáveis da loja, IAM só com Bedrock pelo perfil de inferência (sem DynamoDB/EventBridge/SES/SQS), synth falha sem `agent/dist`, `agentProxy` com timeout de 29 s e permissão `InvokeAgentRuntime`, `POST /agent` com JWT e throttling, stage dependendo das 7 rotas, alarme, Output, `agentEnabled` só na stack com agente, e nada disso sem `shoppingAgent`. `infra.test.ts` (104):
+`agente.test.ts` (18): rota `POST /orders/{orderId}/pagamento` com JWT e Lambda `confirmPayment`, Runtime com `CodeConfiguration` (`PYTHON_3_12`, `main.py`, código no S3, sem ECR), nome válido, variáveis da loja, IAM só com Bedrock pelo perfil de inferência (sem DynamoDB/EventBridge/SES/SQS), synth falha sem `agent/dist`, `agentProxy` com timeout de 29 s e permissão `InvokeAgentRuntime`, `POST /agent` com JWT e throttling, stage dependendo das 8 rotas, alarme, Output, `agentEnabled` só na stack com agente, e nada disso sem `shoppingAgent`. `infra.test.ts` (104):
 
 ```bash
 cd infra
@@ -557,9 +601,9 @@ node node_modules/jest/bin/jest.js --no-coverage --forceExit
 
 Valida: DynamoDB (tabelas, GSI, PITR), SQS+DLQ, EventBridge, Cognito (trigger + `ALLOW_AUTO_CONFIRM`), 7 Lambdas (handlers, envs, timeout de `createOrder` e de `processOrder` abaixo do visibilityTimeout da fila), 6 rotas API, stage `$default` com throttling padrão e por rota (`POST /chat`, `GET /search`, com chaves conferidas contra os `RouteKey` reais), concorrência reservada da chatRag e da semanticSearch (padrão, `off` e valor inválido), S3, CloudFront, asset do frontend sem `__tests__`, ResponseHeadersPolicy, IAM Bedrock restrito por ARN, leitura+escrita da createOrder na tabela de pedidos, exatamente 7 alarmes (5xx com a métrica `5xx` do HTTP API e nenhum `5XXError`; invocações da chatRag), notificações do Budget, Outputs.
 
-### Backend (`backend/`) — 418 testes
+### Backend (`backend/`) — 445 testes
 
-Desafio 3 (37 novos): `agentProxy` (sessão presa ao usuário via SHA-256, 401/400/503, limpeza do pedido e das fontes, 429 em throttling, logs sem token/e-mail/ARN), `recipientName` e `contactEmail` no pedido físico, e-mail físico para o `contactEmail` com o destinatário omitido nos logs. Demais:
+Desafio 3 (64 novos): pagamento (`pagamento.test.mjs`), `<thinking>` e cartão no proxy, metadados auditados no `catalogData`, `agentProxy` (sessão presa ao usuário via SHA-256, 401/400/503, limpeza do pedido e das fontes, 429 em throttling, logs sem token/e-mail/ARN), `recipientName` e `contactEmail` no pedido físico, e-mail físico para o `contactEmail` com o destinatário omitido nos logs. Demais:
 
 ```bash
 cd backend
@@ -568,9 +612,9 @@ node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --for
 
 Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (401 sem e-mail no JWT, server-side pricing em centavos com PIX exato, sanitização de quantidade, limite de 50 itens e de 200 unidades, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo, body inválido → 400, `idempotencyKey` (reenvio, 409, chave inválida), 503 quando o `PutEvents` lança ou devolve `FailedEntryCount`/`ErrorCode`, log sem objeto do SDK nem e-mail), processOrder (SQS + idempotência + batch multi-record + uma chave por unidade), getOrders (JWT + 403 + log sanitizado + paginação por `LastEvaluatedKey`), getProducts, semanticSearch (cosseno + fallback + query vazia/controles sem chamar o Bedrock), chatRag (RAG + anti-alucinação + mismatch id/nome + empate e limite de preço + validação do histórico + body `null` → 400 + regex de preço que ignora "até 4 jogadores" + "mais caro" que ignora "mais características" + `stripInternalIds` sem corromper texto), catalogData (embeddings × `products.json`, `planos` do WoW), `Content-Type` com `charset=utf-8` nos handlers.
 
-### Frontend (`frontend/__tests__/`) — 371 testes
+### Frontend (`frontend/__tests__/`) — 385 testes
 
-Desafio 3 (20 novos, `oraculo-agente.test.js`): `sendChatMessage` real de `index.html` em jsdom usando `/agent` com login e `/chat` sem login, dica de login uma vez, card do pedido digital e físico, card sem XSS, sessão do agente na aba e limpa no logout. Demais:
+Desafio 3 (34 novos, `oraculo-agente.test.js`): cards do cartão e do PIX, confirmação do PIX, `checkout.html?pedido=`, cartão barrado no chat, `<thinking>` removido, `sendChatMessage` real de `index.html` em jsdom usando `/agent` com login e `/chat` sem login, dica de login uma vez, card do pedido digital e físico, card sem XSS, sessão do agente na aba e limpa no logout. Demais:
 
 ```bash
 cd frontend/__tests__

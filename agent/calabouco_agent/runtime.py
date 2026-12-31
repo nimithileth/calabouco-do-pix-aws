@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from .checkout import CheckoutSession
+from .guardrail import problemas_da_resposta
+from .sanitize import MSG_CARTAO_BLOQUEADO, contem_numero_de_cartao, remover_raciocinio
 
 logger = logging.getLogger("calabouco_agent")
 
@@ -33,6 +35,22 @@ _SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{33,100}$")
 _JWT = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
 
 MSG_ERRO = "O Oráculo está meditando. Tente novamente em instantes."
+MSG_SEM_FONTE = (
+    "Não consegui confirmar essas sugestões no catálogo. Pode repetir o pedido? "
+    "Vou buscar só entre os jogos que a loja realmente tem."
+)
+CORRECAO = (
+    "[verificação automática da loja] Sua resposta anterior foi barrada: {itens}. Chame buscar_produtos "
+    "agora e responda de novo à última mensagem do cliente, SEMPRE em português do Brasil, citando apenas "
+    "produtos devolvidos pelas ferramentas, com o id e o nome exatos. Não mencione esta verificação."
+)
+
+
+LEMBRETE_IDIOMA = "[Lembrete da loja: responda em português do Brasil, citando só jogos devolvidos pelas ferramentas.]"
+
+
+def _sem_catalogo() -> list[dict]:
+    return []
 
 
 @dataclass
@@ -75,7 +93,18 @@ def _erro(mensagem: str) -> dict:
     return {"response": mensagem, "order": None, "sources": [], "error": True}
 
 
-def handle_invocation(payload: Any, sessions: AgentSessions) -> dict:
+def _carregar_catalogo(catalogo: Callable[[], list[dict]]) -> list[dict]:
+    try:
+        itens = catalogo()
+        return itens if isinstance(itens, list) else []
+    except Exception as err:  # noqa: BLE001 — sem catálogo, as demais regras continuam valendo
+        logger.warning("Catálogo indisponível para a conferência: %s", type(err).__name__)
+        return []
+
+
+def handle_invocation(
+    payload: Any, sessions: AgentSessions, catalogo: Callable[[], list[dict]] = _sem_catalogo
+) -> dict:
     if not isinstance(payload, dict):
         return _erro("Requisição inválida.")
 
@@ -90,6 +119,10 @@ def handle_invocation(payload: Any, sessions: AgentSessions) -> dict:
     if not isinstance(session_id, str) or not _SESSION_ID.match(session_id):
         return _erro("Sessão inválida.")
 
+    # Segunda barreira (a primeira é o agentProxy): cartão nunca entra no modelo nem no histórico.
+    if contem_numero_de_cartao(prompt):
+        return {"response": MSG_CARTAO_BLOQUEADO, "order": None, "sources": [], "blocked": True}
+
     user = payload.get("user") if isinstance(payload.get("user"), dict) else {}
     user_email = user.get("email") if isinstance(user.get("email"), str) else None
     token = payload.get("accessToken")
@@ -101,8 +134,26 @@ def handle_invocation(payload: Any, sessions: AgentSessions) -> dict:
     try:
         sessao.checkout.iniciar_turno(token=token, user_email=user_email)
         try:
-            resultado = sessao.agent(prompt)
-            texto = str(resultado).strip() or "Não consegui responder agora. Pode reformular?"
+            # O Nova tende a responder no idioma da mensagem; o lembrete vai junto de cada turno.
+            resultado = sessao.agent(f"{prompt}\n\n{LEMBRETE_IDIOMA}")
+            texto = remover_raciocinio(str(resultado)) or "Não consegui responder agora. Pode reformular?"
+            cat = _carregar_catalogo(catalogo)
+            problemas = problemas_da_resposta(
+                texto, conhecidos=sessao.checkout.produtos_conhecidos, catalogo=cat, pergunta=prompt
+            )
+            if problemas:
+                # Uma única nova tentativa; se o modelo insistir, a resposta reprovada não chega ao cliente.
+                # Só nomes de jogos/regras (vindos da resposta do modelo); nunca a mensagem do cliente.
+                logger.warning("Resposta reprovada: %s; pedindo correção", " | ".join(problemas)[:400])
+                resultado = sessao.agent(CORRECAO.format(itens="; ".join(problemas)[:600]))
+                texto = remover_raciocinio(str(resultado)) or MSG_SEM_FONTE
+                de_novo = problemas_da_resposta(
+                    texto, conhecidos=sessao.checkout.produtos_conhecidos, catalogo=cat, pergunta=prompt
+                )
+                if de_novo:
+                    logger.warning("Resposta reprovada de novo: %s; enviando aviso seguro", " | ".join(de_novo)[:400])
+                    texto = MSG_SEM_FONTE
+            logger.info("Turno concluído; ferramentas=%s", ",".join(sessao.checkout.ferramentas_do_turno) or "nenhuma")
         except Exception as err:  # noqa: BLE001 — o cliente recebe mensagem amigável; o log leva só o tipo
             logger.error("Falha no agente: %s", type(err).__name__)
             return _erro(MSG_ERRO)

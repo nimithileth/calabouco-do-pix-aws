@@ -15,6 +15,9 @@ const ID_DLC_COMPOSTO = /^(\d+)-(.+)$/;
 // processOrder gera uma chave por unidade; ver o cálculo de tamanho em processOrder.mjs.
 export const MAX_UNIDADES_POR_PEDIDO = 200;
 
+// Pedido criado pelo agente de compras que ainda não foi pago (ver confirmPayment.mjs).
+export const STATUS_AGUARDANDO_PAGAMENTO = "AGUARDANDO_PAGAMENTO";
+
 // Chave de idempotência opcional enviada pelo cliente: UUID (versões 1-8), vira o orderId.
 const UUID_IDEMPOTENCIA = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -35,7 +38,7 @@ const normalizarQuantidade = (item) => Math.max(1, Math.min(99, Math.floor(Numbe
  * Publica OrderCreated. Retorna null em sucesso ou o código do erro (sem PII) em falha:
  * exceção do SDK, FailedEntryCount > 0 ou ErrorCode em alguma entrada.
  */
-async function publicarOrderCreated(pedido) {
+export async function publicarOrderCreated(pedido) {
     try {
         const resp = await ebClient.send(new PutEventsCommand({
             Entries: [
@@ -184,6 +187,14 @@ export const handler = async (event) => {
         // Preço, desconto e total enviados pelo cliente são completamente ignorados.
         const { itens, metodoPagamento = "cartao", codigoCupom } = body;
 
+        // Checkout conversacional (agente do Desafio 3): o pedido nasce AGUARDANDO_PAGAMENTO e só
+        // segue para o EventBridge quando POST /orders/{id}/pagamento confirmar (confirmPayment.mjs).
+        // Assim o número do cartão nunca passa pelo chat: o cliente paga na página da loja.
+        if (body.pagamentoPosterior !== undefined && typeof body.pagamentoPosterior !== "boolean") {
+            return respostaErro400("pagamentoPosterior inválido.");
+        }
+        const pagamentoPosterior = body.pagamentoPosterior === true;
+
         if (!Array.isArray(itens) || itens.length === 0) {
             return respostaErro400("O carrinho está vazio.");
         }
@@ -269,7 +280,7 @@ export const handler = async (event) => {
             desconto,
             totalFinal,
             ...entrega,
-            status: "PENDING",
+            status: pagamentoPosterior ? STATUS_AGUARDANDO_PAGAMENTO : "PENDING",
             createdAt,
         };
 
@@ -310,6 +321,11 @@ export const handler = async (event) => {
                 if (falha) return respostaIndisponivel(falha);
             }
             return respostaSucesso(existente.status, { duplicado: true });
+        }
+
+        // Pagamento posterior: nada de evento agora (sem chaves, sem e-mail até o pagamento).
+        if (pagamentoPosterior) {
+            return respostaSucesso(STATUS_AGUARDANDO_PAGAMENTO, { totalFinal, metodoPagamento });
         }
 
         // Publica evento OrderCreated no EventBridge.

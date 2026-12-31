@@ -286,14 +286,35 @@
                     if (pedidos.length === 0) {
                         histBox.innerHTML = '<p style="color:var(--text-muted); font-size:13.5px; text-align:center;">Nenhuma expedição concluída ainda.</p>';
                     } else {
+                        // Dados do servidor entram escapados (nome do item, chave, status).
+                        const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({
+                            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+                        }[c]));
+                        const UUID_PEDIDO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+                        const detalhesPedido = (p) => {
+                            // Pedido criado no chat do Oráculo e ainda não pago: link para pagar no checkout.
+                            if (p.status === 'AGUARDANDO_PAGAMENTO' && UUID_PEDIDO.test(String(p.orderId || ''))) {
+                                return `<div style="margin-top:4px;"><a href="checkout.html?pedido=${encodeURIComponent(p.orderId)}" style="color:var(--torch-amber);">Finalizar pagamento</a></div>`;
+                            }
+                            const chaves = Array.isArray(p.chaves) ? p.chaves.filter((c) => c && c.chaveAtivacao) : [];
+                            if (p.deliveryType === 'digital' && chaves.length > 0) {
+                                return `<div style="font-size:12px; margin-top:4px;">${chaves.map((c) =>
+                                    `${esc(c.item)}: <code>${esc(c.chaveAtivacao)}</code>`).join('<br>')}</div>`;
+                            }
+                            if (p.deliveryType === 'physical' && p.shippingAddress) {
+                                return `<div style="font-size:12px; color:var(--text-muted); margin-top:4px;">Envio para ${esc(p.shippingAddress.city)}/${esc(p.shippingAddress.state)}</div>`;
+                            }
+                            return '';
+                        };
                         histBox.innerHTML = `<ul class="roteiro-lista">${pedidos.map(p => `
                             <li>
                                 <strong>Expedição em ${new Date(p.createdAt).toLocaleDateString('pt-BR')}</strong>
                                 &mdash; ${(p.itens || []).length} relíquia(s)
-                                <span style="font-size:11px; color:var(--text-muted); margin-left:8px;">[${p.status}]</span>
+                                <span style="font-size:11px; color:var(--text-muted); margin-left:8px;">[${esc(p.status)}]</span>
                                 <div style="color:var(--torch-amber); font-family:'Cinzel',serif; font-weight:700; margin-top:4px;">
                                     Total: ${Number(p.totalFinal || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
                                 </div>
+                                ${detalhesPedido(p)}
                             </li>
                         `).join('')}</ul>`;
                     }

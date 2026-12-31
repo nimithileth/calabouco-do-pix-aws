@@ -2,29 +2,16 @@ import json
 import unittest
 
 from calabouco_agent.checkout import CheckoutSession
-from calabouco_agent.tools import MSG_LOGIN, ShoppingTools
+from calabouco_agent.tools import MSG_LOGIN, ShoppingTools, avaliar_aderencia
 from tests.fakes import FakeApi, erro
 
 ENDERECO = "Rua das Flores, 123, Apto 4, Centro, São Paulo - SP, 01234-567"
 
 
-class Relogio:
-    def __init__(self):
-        self.t = 0.0
-
-    def __call__(self):
-        return self.t
-
-    def dormir(self, s):
-        self.t += s
-
-
-def novo(api=None, *, logado=True, poll=3.0):
+def novo(api=None, *, logado=True):
     sessao = CheckoutSession(user_email="cliente@calabouco.dev")
     sessao.iniciar_turno(token="tok" if logado else None, user_email=None)
-    relogio = Relogio()
-    tools = ShoppingTools(api or FakeApi(), sessao, store_url="https://loja.test/", poll_seconds=poll,
-                          sleep=relogio.dormir, clock=relogio)
+    tools = ShoppingTools(api or FakeApi(), sessao, store_url="https://loja.test/")
     return tools, sessao
 
 
@@ -39,10 +26,33 @@ class BuscaDetalhesTest(unittest.TestCase):
         r = json.loads(tools.buscar_produtos("  rpg de turnos  "))
         self.assertEqual(api.buscas, ["rpg de turnos"])
         self.assertEqual(r["modo"], "semantic")
-        self.assertEqual(r["resultados"][0]["id"], 3)
-        self.assertEqual(r["resultados"][0]["relevancia"], 0.812)
-        self.assertNotIn("descricao", r["resultados"][0])
+        primeiro = r["resultados"][0]
+        self.assertEqual(primeiro["id"], 3)
+        self.assertEqual(primeiro["relevancia"], 0.812)
+        self.assertEqual(primeiro["estiloDeCombate"], "por turnos")
+        self.assertIn("co-op online (até 4 jogadores)", primeiro["modos"])
+        self.assertTrue(primeiro["atende_ao_pedido"])
+        self.assertNotIn("descricao", primeiro)
         self.assertEqual(sessao.produtos_do_turno[0]["url"], "https://loja.test/produto.html?id=3")
+
+    def test_resultado_que_nao_atende_vem_marcado_e_sem_card(self):
+        # A busca semântica devolve Elden Ring para "turnos": o catálogo diz que é ação em tempo real.
+        api = FakeApi(resultados_busca=[18, 3])
+        tools, sessao = novo(api)
+        r = json.loads(tools.buscar_produtos("RPG por turnos difícil"))
+        elden, bg3 = r["resultados"]
+        self.assertFalse(elden["atende_ao_pedido"])
+        self.assertEqual(elden["nao_atende"], ["por turnos"])
+        self.assertTrue(bg3["atende_ao_pedido"])
+        self.assertEqual([p["id"] for p in sessao.produtos_do_turno], [3])
+        self.assertNotIn("aviso", r)
+
+    def test_nada_atende_gera_aviso_de_transparencia(self):
+        api = FakeApi(resultados_busca=[18])
+        tools, sessao = novo(api)
+        r = json.loads(tools.buscar_produtos("rpg de turnos"))
+        self.assertIn("transparência", r["aviso"])
+        self.assertEqual(sessao.produtos_do_turno, [])
 
     def test_buscar_produtos_valida_e_trata_erro(self):
         tools, _ = novo()
@@ -63,14 +73,38 @@ class BuscaDetalhesTest(unittest.TestCase):
         d = json.loads(tools.obter_detalhes_produto(3))
         self.assertEqual(d["entrega"], "digital ou física")
         self.assertEqual(d["dlcs"], [{"nome": "Deluxe", "preco": 59.9}])
+        self.assertEqual(d["estiloDeCombate"], "por turnos")
         self.assertIn("não existe", json.loads(tools.obter_detalhes_produto(999))["erro"])
         self.assertIn("inteiro", json.loads(tools.obter_detalhes_produto("abc"))["erro"])
 
 
+class AderenciaTest(unittest.TestCase):
+    SKYRIM = {"modos": ["single-player"], "estiloDeCombate": "tempo real (ação)", "tags": ["mundo aberto"]}
+    DS3 = {"modos": ["single-player", "co-op online", "PvP online"], "estiloDeCombate": "tempo real (ação souls-like)", "tags": []}
+    DOS2 = {"modos": ["single-player", "co-op online", "PvP (modo Arena)"], "estiloDeCombate": "por turnos", "tags": []}
+
+    def test_skyrim_nao_e_multiplayer(self):
+        self.assertEqual(avaliar_aderencia("jogo multiplayer com amigos", self.SKYRIM), (False, ["co-op / multiplayer"]))
+        self.assertEqual(avaliar_aderencia("rpg single-player de mundo aberto", self.SKYRIM), (True, []))
+
+    def test_dark_souls_3_nao_e_por_turnos(self):
+        self.assertEqual(avaliar_aderencia("RPG de turnos", self.DS3), (False, ["por turnos"]))
+        self.assertEqual(avaliar_aderencia("jogo com PvP", self.DS3), (True, []))
+
+    def test_varias_restricoes(self):
+        self.assertEqual(avaliar_aderencia("turn-based co-op com pvp", self.DOS2), (True, []))
+        atende, falhas = avaliar_aderencia("turnos e mundo aberto", self.DOS2)
+        self.assertFalse(atende)
+        self.assertEqual(falhas, ["mundo aberto"])
+
+    def test_sem_restricao_ou_sem_metadados(self):
+        self.assertEqual(avaliar_aderencia("um rpg bonito", self.DS3), (True, []))
+        self.assertEqual(avaliar_aderencia("turnos", {}), (None, []))
+
+
 class CheckoutDigitalTest(unittest.TestCase):
-    def test_fluxo_resumo_confirmacao_e_chaves(self):
-        api = FakeApi(pedido_status={"status": "CONFIRMED", "emailStatus": "simulated_or_failed", "totalFinal": 189.99,
-                                     "chaves": [{"item": "Baldur's Gate 3", "chaveAtivacao": "ABCD-EFGH-IJKL"}]})
+    def test_fluxo_resumo_confirmacao_e_pedido_aguardando_pagamento(self):
+        api = FakeApi()
         tools, sessao = novo(api)
 
         r1 = json.loads(tools.iniciar_checkout_digital(3, "Cliente@Calabouco.dev", "pix"))
@@ -81,21 +115,37 @@ class CheckoutDigitalTest(unittest.TestCase):
 
         proximo_turno(sessao)
         r2 = json.loads(tools.iniciar_checkout_digital(3, "cliente@calabouco.dev", "PIX", confirmado=True))
-        self.assertEqual(r2["status"], "pedido_criado")
+        self.assertEqual(r2["status"], "pedido_aguardando_pagamento")
         token, corpo = api.criados[0]
         self.assertEqual(token, "tok")
         self.assertEqual(corpo["itens"], [{"id": 3, "quantidade": 1}])
         self.assertEqual(corpo["deliveryType"], "digital")
         self.assertEqual(corpo["deliveryEmail"], "cliente@calabouco.dev")
         self.assertEqual(corpo["metodoPagamento"], "pix")
+        self.assertIs(corpo["pagamentoPosterior"], True)
         self.assertRegex(corpo["idempotencyKey"], r"^[0-9a-f-]{36}$")
         self.assertNotIn("preco", json.dumps(corpo))  # preço nunca vai do agente para o backend
         pedido = r2["pedido"]
-        self.assertEqual(pedido["chaves"], [{"item": "Baldur's Gate 3", "chave": "ABCD-EFGH-IJKL"}])
+        self.assertEqual(pedido["status"], "AGUARDANDO_PAGAMENTO")
+        self.assertEqual(pedido["metodo"], "pix")
+        self.assertEqual(pedido["totalFinal"], 189.99)
+        self.assertEqual(pedido["desconto"], 10.0)
         self.assertEqual(pedido["numero"], corpo["idempotencyKey"][:8].upper())
-        self.assertEqual(pedido["emailStatus"], "simulated_or_failed")
+        self.assertNotIn("chaves", pedido)  # chave só depois do pagamento
+        self.assertIn("Confirmar pagamento via PIX", r2["proximo_passo"])
         self.assertEqual(sessao.pedido_do_turno, pedido)
         self.assertEqual(sessao.pendentes, {})
+
+    def test_cartao_aponta_para_o_link_do_checkout_e_nao_pede_dados(self):
+        api = FakeApi()
+        tools, sessao = novo(api)
+        tools.iniciar_checkout_digital(3, "a@b.com", "cartão")
+        proximo_turno(sessao)
+        r = json.loads(tools.iniciar_checkout_digital(3, "a@b.com", "cartao", confirmado=True))
+        self.assertEqual(r["pedido"]["metodo"], "cartao")
+        self.assertEqual(r["pedido"]["totalFinal"], 199.99)
+        self.assertIn("Clique aqui para finalizar a sua compra", r["proximo_passo"])
+        self.assertIn("NÃO peça dados do cartão", r["proximo_passo"])
 
     def test_confirmado_no_mesmo_turno_nao_cria_pedido(self):
         api = FakeApi()
@@ -152,30 +202,10 @@ class CheckoutDigitalTest(unittest.TestCase):
         json.loads(tools.iniciar_checkout_digital(3, "a@b.com", confirmado=True))
         self.assertEqual(api.criados[0][1]["idempotencyKey"], chave)
 
-    def test_polling_tem_limite(self):
-        api = FakeApi(pedido_status={"status": "PENDING"})
-        tools, sessao = novo(api, poll=3.0)
-        tools.iniciar_checkout_digital(3, "a@b.com")
-        proximo_turno(sessao)
-        r = json.loads(tools.iniciar_checkout_digital(3, "a@b.com", confirmado=True))
-        self.assertEqual(r["pedido"]["status"], "PENDING")
-        self.assertEqual(r["pedido"]["chaves"], [])
-        self.assertEqual(r["pedido"]["emailStatus"], "pendente")
-        self.assertEqual(r["pedido"]["totalFinal"], 189.99)  # estimativa quando o pedido ainda não voltou
-        self.assertLessEqual(api.consultas, 5)
-
-    def test_falha_na_consulta_nao_derruba_o_pedido(self):
-        api = FakeApi(pedido_status=erro(500))
-        tools, sessao = novo(api, poll=1.0)
-        tools.iniciar_checkout_digital(3, "a@b.com")
-        proximo_turno(sessao)
-        r = json.loads(tools.iniciar_checkout_digital(3, "a@b.com", confirmado=True))
-        self.assertEqual(r["status"], "pedido_criado")
-
 
 class CheckoutFisicoTest(unittest.TestCase):
     def test_fluxo_fisico(self):
-        api = FakeApi(pedido_status={"status": "CONFIRMED", "totalFinal": 274.5})
+        api = FakeApi()
         tools, sessao = novo(api)
         r1 = json.loads(tools.iniciar_checkout_fisico(18, "Maria Silva", "maria@x.com", ENDERECO, "cartao"))
         self.assertEqual(r1["status"], "aguardando_confirmacao")
@@ -184,17 +214,18 @@ class CheckoutFisicoTest(unittest.TestCase):
 
         proximo_turno(sessao)
         r2 = json.loads(tools.iniciar_checkout_fisico(18, "Maria Silva", "maria@x.com", ENDERECO, "cartao", True))
-        self.assertEqual(r2["status"], "pedido_criado")
+        self.assertEqual(r2["status"], "pedido_aguardando_pagamento")
         corpo = api.criados[0][1]
         self.assertEqual(corpo["deliveryType"], "physical")
         self.assertEqual(corpo["contactEmail"], "maria@x.com")
         self.assertNotIn("deliveryEmail", corpo)
+        self.assertIs(corpo["pagamentoPosterior"], True)
         self.assertEqual(corpo["shippingAddress"], {
             "street": "Rua das Flores, 123", "complement": "Apto 4", "neighborhood": "Centro",
             "city": "São Paulo", "state": "SP", "zipCode": "01234-567", "recipientName": "Maria Silva",
         })
         self.assertEqual(r2["pedido"]["tipo"], "fisica")
-        self.assertNotIn("chaves", r2["pedido"])
+        self.assertEqual(r2["pedido"]["destinatario"], "Maria Silva")
         self.assertEqual(r2["pedido"]["totalFinal"], 274.5)
 
     def test_endereco_incompleto_lista_faltantes(self):

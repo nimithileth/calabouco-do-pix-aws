@@ -160,7 +160,7 @@
             <p style="margin-top: 10px;">
                 Toda a infraestrutura é definida como código em
                 <strong>AWS CDK TypeScript</strong> — nenhum recurso criado manualmente no console.
-                966 testes automatizados (infra + backend + frontend + agente) garantem que nada quebra a cada push.
+                1.042 testes automatizados (infra + backend + frontend + agente) garantem que nada quebra a cada push.
             </p>
             <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
                 <span class="cmf-tag">Node.js 22</span>
@@ -171,7 +171,7 @@
                 <span class="cmf-tag">Bedrock AgentCore</span>
                 <span class="cmf-tag">Python 3.12</span>
                 <span class="cmf-tag">GitHub Actions</span>
-                <span class="cmf-tag">966 testes</span>
+                <span class="cmf-tag">1.042 testes</span>
             </div>
         </div>
 
@@ -535,9 +535,12 @@ Amazon Bedrock AgentCore Runtime
 Strands Agent (us.amazon.nova-pro-v1:0) com 4 ferramentas
     ├── buscar_produtos          ──▶ GET /search       (busca semântica, Desafio 2)
     ├── obter_detalhes_produto   ──▶ GET /products     (catálogo, Desafio 1)
-    ├── iniciar_checkout_digital ──▶ POST /orders ──▶ EventBridge ──▶ SQS ──▶ processOrder
-    │                                 └─ GET /orders/{id}: devolve as chaves geradas
-    └── iniciar_checkout_fisico  ──▶ POST /orders (endereço validado como no backend)
+    ├── iniciar_checkout_digital ──▶ POST /orders (AGUARDANDO_PAGAMENTO)
+    └── iniciar_checkout_fisico  ──▶ POST /orders (AGUARDANDO_PAGAMENTO, endereço validado)
+                                        │
+   cartão: checkout.html?pedido=&lt;id&gt;  │  PIX: card no chat
+                                        ▼
+            POST /orders/{id}/pagamento ──▶ EventBridge ──▶ SQS ──▶ processOrder (chave / envio)
             </pre>
 
             <h3>Garantias que ficam no código, não no prompt</h3>
@@ -552,7 +555,43 @@ Strands Agent (us.amazon.nova-pro-v1:0) com 4 ferramentas
                 <li><strong>Sem acesso direto a dados:</strong> o agente só pode chamar o modelo do
                     Bedrock. Pedidos passam pelo HTTP API com o JWT do próprio cliente.</li>
                 <li><strong>Preço sempre do catálogo</strong> e card do pedido montado só com texto (sem XSS).</li>
+                <li><strong>Sem raciocínio interno no chat:</strong> blocos <code>&lt;thinking&gt;...&lt;/thinking&gt;</code>
+                    que o Amazon Nova às vezes escreve são removidos no agente, no <code>agentProxy</code> e no
+                    navegador. O Oráculo responde sempre em português do Brasil, mesmo se o cliente escrever em outro idioma.</li>
+                <li><strong>Recomendação conferida:</strong> cada resultado da busca traz modos e estilo de combate
+                    auditados e a marca <code>atende_ao_pedido</code>. "Por turnos" nunca devolve Dark Souls III,
+                    e "multiplayer" nunca devolve Skyrim.</li>
+                <li><strong>Sem jogo inventado:</strong> o <code>guardrail.py</code> confere toda resposta sem LLM.
+                    Link de produto precisa ter id e nome de um item devolvido pelas ferramentas; nome em negrito
+                    precisa vir do catálogo consultado; jogo do catálogo só pode ser citado depois de
+                    <code>buscar_produtos</code>; títulos que a loja não vende (Persona, Final Fantasy...) só aparecem
+                    se o cliente perguntou; e resposta em inglês ou espanhol é barrada. Negrito de ênfase comum não
+                    conta como jogo, e "Original Sin II" vale o mesmo que "Original Sin 2". Se algo falhar, o agente refaz a resposta
+                    uma vez; se insistir, o cliente recebe um aviso em vez da sugestão inventada.</li>
             </ul>
+
+            <h3>Pagamento fora do chat</h3>
+            <p>
+                Número de cartão digitado no chat é barrado no navegador, no <code>agentProxy</code> e no agente,
+                antes de chegar ao modelo. O agente cria o pedido como <code>AGUARDANDO_PAGAMENTO</code>, sem
+                publicar o evento. No <strong>cartão</strong>, o chat mostra o botão
+                <strong>"Clique aqui para finalizar a sua compra"</strong>, que abre
+                <code>checkout.html?pedido=&lt;id&gt;</code>: a página valida o cartão fictício, descarta os dados
+                e chama <code>POST /orders/{id}/pagamento</code> só com o método. No <strong>PIX</strong>, o chat
+                mostra o mesmo card da tela de pagamento (selo PIX 5% OFF, QR Code com o castelo, chave fictícia
+                com o botão COPIAR) e o botão <strong>CONFIRMAR PAGAMENTO VIA PIX</strong>. A Lambda
+                <code>confirmPayment</code> simula o pagamento, passa o pedido para <code>PENDING</code> e publica
+                o mesmo <code>OrderCreated</code> do site; o <code>processOrder</code> gera a chave ou confirma o envio.
+            </p>
+
+            <h3>Catálogo auditado na Steam</h3>
+            <p>
+                Tags, modos (single-player, co-op, PvP) e estilo de combate dos 20 jogos foram conferidos na página
+                oficial de cada um na Steam (e no site oficial do World of Warcraft). Exemplos de correções:
+                Baldur's Gate 1 e 2 passaram de "turnos" para tempo real com pausa; Tyranny e Dragon Age: Origins
+                deixaram de ser "RPG de ação"; Skyrim, Oblivion, Avowed e Veilguard ficaram marcados como só
+                single-player; Dark Souls e Elden Ring como ação em tempo real com co-op e PvP online.
+            </p>
 
             <h3>Amazon SES em sandbox</h3>
             <p>
@@ -598,6 +637,14 @@ Strands Agent (us.amazon.nova-pro-v1:0) com 4 ferramentas
                     ações passam pelas rotas já protegidas e testadas da loja, com o JWT do cliente. Isso
                     reaproveita a validação de preço, a idempotência e o fluxo de eventos do Desafio 1, e
                     limita o estrago de uma resposta errada do modelo.</li>
+                <li><strong>Primeiro teste no ar:</strong> a resposta do agente às vezes trazia o raciocínio do
+                    Nova em <code>&lt;thinking&gt;</code> e recomendou Dark Souls III para "RPG por turnos". A correção
+                    foi o filtro de raciocínio em três camadas, a marca <code>atende_ao_pedido</code> e a auditoria
+                    dos metadados na Steam. No segundo teste, em inglês, o modelo respondeu sem buscar e citou
+                    jogos que a loja não tem; daí veio a conferência dos links de produto.</li>
+                <li><strong>Pagamento seguro:</strong> o cartão saiu do chat (link para o checkout da loja), o PIX
+                    ganhou o card com confirmação, e a rota <code>POST /orders/{id}/pagamento</code> reaproveita o
+                    fluxo de eventos do Desafio 1.</li>
             </ol>
         </div>
 
@@ -605,19 +652,20 @@ Strands Agent (us.amazon.nova-pro-v1:0) com 4 ferramentas
         <div class="cmf-section">
             <h2>Testes automatizados e documentação</h2>
             <p>
-                O projeto tem <strong>966 testes</strong> distribuídos em quatro suites
+                O projeto tem <strong>1.042 testes</strong> distribuídos em quatro suites
                 independentes. As três de Node rodam no GitHub Actions a cada push ou pull
                 request para <code>main</code>:
             </p>
             <ul style="margin-top: 10px;">
                 <li>
-                    <strong>Agente Python (56 testes):</strong> confirmação em duas etapas, leitura do
+                    <strong>Agente Python (90 testes):</strong> remoção de <code>&lt;thinking&gt;</code>, conferência anti-alucinação (id trocado, jogo inventado com e sem link, resposta em inglês), bloqueio de
+                    número de cartão antes do modelo, filtro <code>atende_ao_pedido</code>, confirmação em duas etapas, leitura do
                     endereço, totais em centavos, retentativa idempotente após 503, cliente HTTP da loja,
                     isolamento de sessão e o contrato do AgentCore (<code>/ping</code> e
                     <code>/invocations</code>) com o SDK real do Strands e do AgentCore.
                 </li>
                 <li>
-                    <strong>Infra CDK (121 testes):</strong> inclui o Runtime do AgentCore com pacote
+                    <strong>Infra CDK (122 testes):</strong> inclui a rota de pagamento <code>POST /orders/{id}/pagamento</code>, o Runtime do AgentCore com pacote
                     .zip Python 3.12 no S3, a rota <code>POST /agent</code> com JWT, IAM do agente só com
                     Bedrock e a garantia de que a stack sem agente não muda. Valida cada recurso da stack
                     CloudFormation sintetizada — tabelas (com PITR), filas, Lambdas,
@@ -631,7 +679,8 @@ Strands Agent (us.amazon.nova-pro-v1:0) com 4 ferramentas
                     ResponseHeadersPolicy, alarmes, budget e Outputs.
                 </li>
                 <li>
-                    <strong>Backend (418 testes):</strong> inclui o <code>agentProxy</code> (sessão
+                    <strong>Backend (445 testes):</strong> inclui o pagamento simulado (<code>confirmPayment</code>),
+                    os metadados auditados do catálogo, o <code>agentProxy</code> (sessão
                     presa ao usuário, erros e logs sem token) e os campos do pedido físico vindos do
                     agente. Testes unitários com mocks do
                     AWS SDK para todas as 7 Lambdas — incluindo 401 em createOrder quando
@@ -653,7 +702,8 @@ Strands Agent (us.amazon.nova-pro-v1:0) com 4 ferramentas
                     (inclusive os <code>planos</code> do WoW).
                 </li>
                 <li>
-                    <strong>Frontend (371 testes):</strong> inclui o chat usando <code>/agent</code>
+                    <strong>Frontend (385 testes):</strong> inclui os cards do cartão e do PIX, a página
+                    <code>checkout.html?pedido=</code>, o chat usando <code>/agent</code>
                     com login e <code>/chat</code> sem login, e o card do pedido sem XSS. Lógica de auth (JWT válido,
                     expirado e malformado, no <code>auth.js</code> real, que não usa mais
                     cópias das funções), mensagens amigáveis de login, logout completo pelos

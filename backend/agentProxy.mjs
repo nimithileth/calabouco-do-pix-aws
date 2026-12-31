@@ -30,6 +30,34 @@ const CONTROLE_RE = /[\x00-\x1F\x7F]/g;
 
 const MSG_INDISPONIVEL = "O Oráculo está meditando. Tente novamente em instantes.";
 
+export const MSG_CARTAO_BLOQUEADO = "⚠️ Por segurança, não digite dados de cartão no chat. Sua mensagem não foi enviada ao Oráculo "
+    + "nem registrada. Escolha \"cartão\" como forma de pagamento: no fim eu mostro um link para você "
+    + "finalizar a compra na página de checkout da loja.";
+
+/**
+ * true se o texto tem um número com cara de cartão: 13 a 19 dígitos seguidos, aceitando um
+ * espaço, ponto ou hífen entre eles ("4111 1111 1111 1111", "4111-1111-1111-1111").
+ * CEP (8), CPF (11) e telefone (10-11) não chegam a 13 dígitos.
+ */
+export function contemNumeroDeCartao(texto) {
+    if (typeof texto !== "string") return false;
+    for (const m of texto.matchAll(/(?:\d[ .-]?){12,22}\d/g)) {
+        const digitos = m[0].replace(/\D/g, "").length;
+        if (digitos >= 13 && digitos <= 19) return true;
+    }
+    return false;
+}
+
+/** Remove raciocínio interno que alguns modelos (ex.: Nova) emitem em <thinking>...</thinking>. */
+export function removerRaciocinio(texto) {
+    if (typeof texto !== "string") return "";
+    return texto
+        .replace(/<(thinking|reasoning)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+        .replace(/<(thinking|reasoning)\b[^>]*>[\s\S]*$/gi, "") // tag aberta sem fechamento
+        .replace(/<\/?(thinking|reasoning)\b[^>]*>/gi, "")
+        .trim();
+}
+
 const json = (statusCode, payload) => ({
     statusCode,
     headers: { "Content-Type": "application/json; charset=utf-8" },
@@ -65,6 +93,9 @@ function limparPedido(order) {
         numero: texto(order.numero),
         tipo: order.tipo === "fisica" ? "fisica" : "digital",
         status: texto(order.status),
+        metodo: order.metodo === "pix" ? "pix" : order.metodo === "cartao" ? "cartao" : undefined,
+        desconto: typeof order.desconto === "number" ? order.desconto : undefined,
+        totalBruto: typeof order.totalBruto === "number" ? order.totalBruto : undefined,
         emailStatus: texto(order.emailStatus),
         produto: texto(order.produto),
         email: texto(order.email),
@@ -104,6 +135,11 @@ export const handler = async (event) => {
         return json(400, { message: "sessionId inválido." });
     }
 
+    // PCI/LGPD: número de cartão nunca chega ao modelo, ao histórico da sessão nem aos logs.
+    if (contemNumeroDeCartao(mensagem)) {
+        return json(200, { response: MSG_CARTAO_BLOQUEADO, order: null, sources: [], blocked: true });
+    }
+
     // HTTP API (payload 2.0) entrega os headers em minúsculas.
     const authorization = event.headers?.authorization ?? event.headers?.Authorization ?? "";
     const accessToken = authorization.replace(/^Bearer\s+/i, "").trim();
@@ -139,8 +175,9 @@ export const handler = async (event) => {
             return json(502, { message: MSG_INDISPONIVEL });
         }
 
+        const resposta = removerRaciocinio(dados.response) || "Não consegui responder agora. Pode reformular?";
         return json(200, {
-            response: dados.response.slice(0, MAX_RESPOSTA),
+            response: resposta.slice(0, MAX_RESPOSTA),
             order: limparPedido(dados.order),
             sources: limparFontes(dados.sources),
         });

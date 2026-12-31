@@ -66,6 +66,41 @@ describe('catalog-embeddings.json × scripts/products.json', () => {
   });
 });
 
+describe('metadados auditados na Steam (scripts/catalog-metadata.mjs)', () => {
+  const enriquecido = lerJson('../data/products-enriched.json');
+
+  it('todo produto tem modos, estilo de combate e tags como lista de palavras (não string concatenada)', () => {
+    [produtos, enriquecido, embeddings].forEach((lista) => lista.forEach((p) => {
+      expect(Array.isArray(p.modos) && p.modos.length > 0).toBe(true);
+      expect(typeof p.estiloDeCombate).toBe('string');
+      expect(p.tags.length).toBeGreaterThan(3);
+      p.tags.forEach((t) => expect(t).not.toMatch(/,/));
+    }));
+  });
+
+  it('Skyrim, Oblivion, Avowed e Veilguard são só single-player', () => {
+    [6, 7, 11, 20].forEach((id) => {
+      expect(produtos.find((p) => p.id === id).modos).toEqual(['single-player']);
+    });
+  });
+
+  it('Dark Souls e Elden Ring são ação em tempo real (nunca "por turnos")', () => {
+    [15, 16, 17, 18].forEach((id) => {
+      const p = produtos.find((x) => x.id === id);
+      expect(p.estiloDeCombate).toMatch(/tempo real/);
+      expect(p.estiloDeCombate).not.toMatch(/turno/);
+    });
+  });
+
+  it('Baldur\'s Gate 1 e 2 são tempo real com pausa; BG3 e os Divinity são por turnos', () => {
+    [1, 2].forEach((id) => expect(produtos.find((p) => p.id === id).estiloDeCombate).toBe('tempo real com pausa'));
+    [3, 4, 5].forEach((id) => expect(produtos.find((p) => p.id === id).estiloDeCombate).toBe('por turnos'));
+    enriquecido.filter((p) => [1, 2].includes(p.id)).forEach((p) => {
+      expect(p.mecanicasPrincipais.join(' ')).not.toMatch(/em turnos/);
+    });
+  });
+});
+
 describe('scripts/generate-embeddings.mjs', () => {
   const fonte = readFileSync(join(AQUI, '../../scripts/generate-embeddings.mjs'), 'utf-8');
 

@@ -142,7 +142,8 @@ const CHAVES_LOCAIS_LOGOUT = [
     'calabouco_perfil', 'calabouco_historico',
 ];
 // oraculoAgenteSessao: id da conversa com o agente de compras (oraculo-agente.js).
-const CHAVES_SESSAO_LOGOUT = ['checkoutEmAndamento', 'checkoutIdempotencyKey', 'oraculoAgenteSessao'];
+// pedidoAguardandoPagamento: pedido do chat a pagar em checkout.html (pagamento-pedido.js).
+const CHAVES_SESSAO_LOGOUT = ['checkoutEmAndamento', 'checkoutIdempotencyKey', 'oraculoAgenteSessao', 'pedidoAguardandoPagamento'];
 
 function limparSessaoECarrinho() {
     CHAVES_LOCAIS_LOGOUT.forEach(k => localStorage.removeItem(k));

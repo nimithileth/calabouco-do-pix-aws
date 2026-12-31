@@ -11,8 +11,7 @@ interpretado pelo Strands como ToolResult pronto, por isso o retorno é sempre s
 from __future__ import annotations
 
 import json
-import time
-from typing import Callable
+import re
 
 from .checkout import (
     CheckoutSession,
@@ -34,6 +33,17 @@ INSTRUCAO_CONFIRMAR = (
     "Mostre este resumo ao cliente e pergunte se pode confirmar. Só depois que ele responder "
     "que confirma, chame esta ferramenta de novo com os MESMOS dados e confirmado=true."
 )
+STATUS_AGUARDANDO_PAGAMENTO = "AGUARDANDO_PAGAMENTO"
+INSTRUCAO_CARTAO = (
+    "Pedido criado aguardando pagamento. NÃO peça dados do cartão. Diga ao cliente para clicar no "
+    "botão \"Clique aqui para finalizar a sua compra\" que aparece abaixo da mensagem: ele abre a "
+    "página de checkout da loja, onde o pagamento é feito com segurança. Não escreva links."
+)
+INSTRUCAO_PIX = (
+    "Pedido criado aguardando pagamento via PIX (5% de desconto já aplicado). Diga ao cliente que o "
+    "card do PIX aparece abaixo da mensagem, com o QR Code e a chave, e que ele deve tocar em "
+    "\"Confirmar pagamento via PIX\" depois de pagar. Não escreva links."
+)
 
 
 def _json(dados: dict) -> str:
@@ -53,30 +63,53 @@ def _resumo_produto(p: dict, store_url: str) -> dict:
         resumo["planos"] = [{"id": x.get("id"), "label": x.get("label"), "preco": x.get("preco")} for x in p["planos"]]
     if p.get("dlcs"):
         resumo["dlcs"] = [{"nome": x.get("nome"), "preco": x.get("preco")} for x in p["dlcs"]]
+    for campo in ("modos", "estiloDeCombate", "tags"):
+        if p.get(campo):
+            resumo[campo] = p[campo]
     return resumo
 
 
+# Restrições explícitas do pedido do cliente, conferidas contra os metadados auditados do catálogo
+# (scripts/catalog-metadata.mjs). A busca semântica traz o que é "parecido"; isto separa o que de
+# fato atende (ex.: Dark Souls III não é por turnos, Skyrim não tem multiplayer).
+_RESTRICOES = [
+    ("por turnos", re.compile(r"\bturno|turn[- ]based", re.I),
+     lambda p: "turnos" in str(p.get("estiloDeCombate") or "").lower()),
+    ("PvP", re.compile(r"\bpvp\b|jogador contra jogador", re.I),
+     lambda p: any("pvp" in m.lower() for m in p.get("modos") or [])),
+    ("co-op / multiplayer", re.compile(r"co-?op|cooperativ|multiplayer|multijogador|com (meus |uns )?amigos|jogar junto|online com", re.I),
+     lambda p: any(m.lower() != "single-player" for m in p.get("modos") or [])),
+    ("single-player", re.compile(r"single|singleplayer|sozinho|offline|\bsolo\b", re.I),
+     lambda p: "single-player" in [m.lower() for m in p.get("modos") or []]),
+    ("mundo aberto", re.compile(r"mundo aberto|open world", re.I),
+     lambda p: "mundo aberto" in [t.lower() for t in p.get("tags") or []]),
+]
+
+
+def avaliar_aderencia(query: str, produto: dict) -> tuple[bool | None, list[str]]:
+    """(atende?, restrições não atendidas). None = sem metadados para avaliar."""
+    if not produto.get("modos") and not produto.get("estiloDeCombate"):
+        return None, []
+    falhas = [nome for nome, padrao, ok in _RESTRICOES if padrao.search(query or "") and not ok(produto)]
+    return not falhas, falhas
+
+
 class ShoppingTools:
-    def __init__(
-        self,
-        api: StoreApi,
-        session: CheckoutSession,
-        *,
-        store_url: str,
-        poll_seconds: float = 8.0,
-        sleep: Callable[[float], None] = time.sleep,
-        clock: Callable[[], float] = time.monotonic,
-    ):
+    def __init__(self, api: StoreApi, session: CheckoutSession, *, store_url: str):
         self.api = api
         self.session = session
         self.store_url = store_url.rstrip("/")
-        self.poll_seconds = poll_seconds
-        self._sleep = sleep
-        self._clock = clock
 
     # ── 1. Busca semântica (Desafio 2) ──────────────────────────────────────
 
+    def _catalogo(self, produto_id) -> dict:
+        try:
+            return self.api.get_product(int(produto_id)) or {}
+        except (StoreApiError, TypeError, ValueError):
+            return {}
+
     def buscar_produtos(self, query: str) -> str:
+        self.session.ferramentas_do_turno.append("buscar_produtos")
         q = (query or "").strip()
         if len(q) < 2:
             return _json({"erro": "Informe pelo menos 2 caracteres para a busca."})
@@ -84,23 +117,42 @@ class ShoppingTools:
             dados = self.api.search(q[:200])
         except StoreApiError as err:
             return _json({"erro": f"Busca indisponível agora ({err.status})."})
-        resultados = [
-            {
+        resultados, aderentes = [], []
+        for r in (dados.get("results") or [])[:5]:
+            meta = {**r, **self._catalogo(r.get("id"))}  # catálogo (DynamoDB) tem os metadados auditados
+            atende, falhas = avaliar_aderencia(q, meta)
+            item = {
                 "id": r.get("id"),
                 "nome": r.get("nome"),
-                "preco": r.get("preco"),
-                "categoria": r.get("categoria"),
+                "preco": r.get("preco") if r.get("preco") is not None else meta.get("preco"),
+                "categoria": meta.get("categoria"),
+                "modos": meta.get("modos") or [],
+                "estiloDeCombate": meta.get("estiloDeCombate"),
+                "tags": (meta.get("tags") or [])[:8],
                 "url": r.get("url") or f"{self.store_url}/produto.html?id={r.get('id')}",
                 "relevancia": round(float(r.get("score") or 0), 3),
+                "atende_ao_pedido": atende,
             }
-            for r in (dados.get("results") or [])[:5]
-        ]
-        self.session.anotar_produtos(dados.get("results") or [], self.store_url)
-        return _json({"modo": dados.get("mode", "semantic"), "resultados": resultados})
+            if falhas:
+                item["nao_atende"] = falhas
+            resultados.append(item)
+            if atende is not False:
+                aderentes.append(r)
+        # Cards no chat só para o que atende ao pedido; todos os resultados reais podem ser citados.
+        self.session.conhecer(resultados)
+        self.session.anotar_produtos(aderentes, self.store_url)
+        resposta = {"modo": dados.get("mode", "semantic"), "resultados": resultados}
+        if resultados and not aderentes:
+            resposta["aviso"] = (
+                "Nenhum resultado atende a todas as restrições do cliente. Diga isso com transparência "
+                "e ofereça as alternativas mais próximas explicando a diferença."
+            )
+        return _json(resposta)
 
     # ── 2. Catálogo (Desafio 1) ─────────────────────────────────────────────
 
     def obter_detalhes_produto(self, produto_id: int) -> str:
+        self.session.ferramentas_do_turno.append("obter_detalhes_produto")
         try:
             produto = self.api.get_product(int(produto_id))
         except (TypeError, ValueError):
@@ -230,7 +282,9 @@ class ShoppingTools:
                 )
             return _json({"status": "aguardando_confirmacao", "resumo": registrado.resumo, "instrucao": INSTRUCAO_CONFIRMAR, **aviso})
 
-        corpo_final = {**pendente.corpo, "idempotencyKey": pendente.idempotency_key}
+        # pagamentoPosterior: o pedido nasce AGUARDANDO_PAGAMENTO; o pagamento é fora do modelo
+        # (página de checkout no cartão, card do PIX no chat) via POST /orders/{id}/pagamento.
+        corpo_final = {**pendente.corpo, "idempotencyKey": pendente.idempotency_key, "pagamentoPosterior": True}
         try:
             criado = self.api.create_order(self.session.token, corpo_final)
         except StoreApiError as err:
@@ -246,52 +300,27 @@ class ShoppingTools:
 
         order_id = str(criado.get("orderId") or pendente.idempotency_key)
         self.session.concluir(tipo)
-        pedido = self._acompanhar(order_id, digital=(tipo == "digital"))
-        pedido.update({
+        metodo = pendente.corpo["metodoPagamento"]
+        total_final = criado.get("totalFinal")
+        pedido = {
             "orderId": order_id,
             "numero": order_id[:8].upper(),
+            "status": str(criado.get("status") or STATUS_AGUARDANDO_PAGAMENTO),
+            "metodo": metodo,
             "tipo": "digital" if tipo == "digital" else "fisica",
             "produto": resumo["produto"],
             "email": resumo.get("email"),
             "metodo_pagamento": resumo["metodo_pagamento"],
-        })
+            "totalBruto": resumo["total_bruto"],
+            "desconto": resumo["desconto"],
+            "totalFinal": total_final if isinstance(total_final, (int, float)) else resumo["total_estimado"],
+        }
         if tipo != "digital":
             pedido["endereco"] = resumo["endereco"]
             pedido["destinatario"] = resumo["destinatario"]
-        pedido.setdefault("totalFinal", resumo["total_estimado"])
         self.session.pedido_do_turno = pedido
-        return _json({
-            "status": "pedido_criado",
-            "pedido": pedido,
-            "observacao": (
-                "Informe o número do pedido. Se emailStatus não for 'sent', avise que o e-mail pode não "
-                "chegar (SES em sandbox) e que as chaves e o pedido ficam em Meu Perfil > Meus pedidos."
-            ),
-        })
-
-    def _acompanhar(self, order_id: str, *, digital: bool) -> dict:
-        """Espera o processOrder (EventBridge -> SQS) confirmar e, no digital, gerar as chaves."""
-        limite = self._clock() + self.poll_seconds
-        ultimo: dict = {}
-        while True:
-            try:
-                ultimo = self.api.get_order(self.session.token, order_id)
-            except StoreApiError:
-                ultimo = ultimo or {}
-            pronto = ultimo.get("status") == "CONFIRMED" and ("emailStatus" in ultimo or not digital)
-            if pronto or self._clock() >= limite:
-                break
-            self._sleep(1.0)
-        resultado = {"status": ultimo.get("status", "PENDING"), "emailStatus": ultimo.get("emailStatus", "pendente")}
-        if isinstance(ultimo.get("totalFinal"), (int, float)):
-            resultado["totalFinal"] = ultimo["totalFinal"]
-        if digital:
-            resultado["chaves"] = [
-                {"item": c.get("item"), "chave": c.get("chaveAtivacao")}
-                for c in (ultimo.get("chaves") or [])
-                if isinstance(c, dict)
-            ]
-        return resultado
+        proximo_passo = INSTRUCAO_PIX if metodo == "pix" else INSTRUCAO_CARTAO
+        return _json({"status": "pedido_aguardando_pagamento", "pedido": pedido, "proximo_passo": proximo_passo})
 
 
 def build_strands_tools(t: ShoppingTools) -> list:
@@ -303,7 +332,8 @@ def build_strands_tools(t: ShoppingTools) -> list:
         """Busca semântica no catálogo da loja Calabouço do Pix (Amazon Bedrock Titan Embeddings).
 
         Use para achar jogos a partir do que o cliente descreve (gênero, estilo, nome aproximado).
-        Retorna até 5 produtos com id, nome, preço, categoria e link.
+        Retorna até 5 produtos com id, nome, preço, modos (single-player, co-op, PvP), estilo de
+        combate e "atende_ao_pedido". Nunca recomende um resultado com atende_ao_pedido=false.
 
         Args:
             query: O que o cliente procura, em português (ex.: "RPG de turnos com co-op").
@@ -333,7 +363,8 @@ def build_strands_tools(t: ShoppingTools) -> list:
 
         Etapa 1 (confirmado=false): valida os dados e devolve o resumo com o total. Nada é cobrado.
         Etapa 2 (confirmado=true): só depois que o cliente disser que confirma o resumo; cria o
-        pedido e devolve o número do pedido e as chaves geradas.
+        pedido AGUARDANDO_PAGAMENTO. O pagamento acontece fora do chat (link do checkout no
+        cartão, card do PIX no PIX); a chave de ativação sai depois do pagamento.
 
         Args:
             produto_id: Id numérico do produto.
@@ -356,7 +387,8 @@ def build_strands_tools(t: ShoppingTools) -> list:
         """Compra com entrega em MÍDIA FÍSICA: cria o pedido de envio para o endereço do cliente.
 
         Etapa 1 (confirmado=false): valida nome, e-mail e endereço e devolve o resumo com o total.
-        Etapa 2 (confirmado=true): só depois que o cliente disser que confirma; cria o pedido.
+        Etapa 2 (confirmado=true): só depois que o cliente disser que confirma; cria o pedido
+        AGUARDANDO_PAGAMENTO. O pagamento acontece fora do chat (link do checkout ou card do PIX).
         Se faltar algum campo do endereço, a resposta lista o que falta: pergunte ao cliente.
 
         Args:

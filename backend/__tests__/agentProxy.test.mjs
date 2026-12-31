@@ -11,7 +11,7 @@ jest.unstable_mockModule('@aws-sdk/client-bedrock-agentcore', () => ({
   InvokeAgentRuntimeCommand: jest.fn((p) => ({ _params: p })),
 }));
 
-const { handler } = await import('../agentProxy.mjs');
+const { handler, MSG_CARTAO_BLOQUEADO, contemNumeroDeCartao, removerRaciocinio } = await import('../agentProxy.mjs');
 const { InvokeAgentRuntimeCommand } = await import('@aws-sdk/client-bedrock-agentcore');
 
 const ARN = 'arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/calabouco_shopping_agent-abc';
@@ -144,6 +144,35 @@ describe('agentProxy', () => {
     expect(logs).not.toContain('arn:aws');
     expect(logs).not.toContain(TOKEN);
     expect(logs).not.toContain('cliente@calabouco.dev');
+  });
+
+  it('remove <thinking> (inglês, maiúsculas, quebras de linha e tag sem fechamento)', async () => {
+    mockSend.mockResolvedValue(respostaAgente({
+      response: '<THINKING>\nThe user wants a turn-based game.\nCall buscar_produtos.\n</THINKING>\n\nTemos **BG3**.<thinking>sobrou',
+    }));
+    expect(corpo(await handler(evento())).response).toBe('Temos **BG3**.');
+  });
+
+  it('resposta só com raciocínio vira mensagem padrão', async () => {
+    mockSend.mockResolvedValue(respostaAgente({ response: '<thinking>só isso</thinking>' }));
+    expect(corpo(await handler(evento())).response).toMatch(/reformular/);
+  });
+
+  it.each(['4111 1111 1111 1111', 'cartão 5500-0000-0000-0004 cvv 123', '378282246310005'])(
+    'número de cartão (%s) não chega ao AgentCore nem aos logs', async (cartao) => {
+      const r = await handler(evento({ body: JSON.stringify({ message: `pode cobrar no ${cartao}`, sessionId: SESSAO }) }));
+      expect(r.statusCode).toBe(200);
+      expect(corpo(r)).toMatchObject({ response: MSG_CARTAO_BLOQUEADO, blocked: true, order: null });
+      expect(mockSend).not.toHaveBeenCalled();
+      expect(JSON.stringify(errSpy.mock.calls)).not.toContain(cartao);
+    },
+  );
+
+  it('CEP, CPF e telefone não são confundidos com cartão', () => {
+    ['CEP 01234-567', 'CPF 123.456.789-09', '(11) 98765-4321', 'Rua X, 123'].forEach((t) => {
+      expect(contemNumeroDeCartao(t)).toBe(false);
+    });
+    expect(removerRaciocinio('sem tags')).toBe('sem tags');
   });
 
   it('trunca resposta muito longa', async () => {

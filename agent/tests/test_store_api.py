@@ -102,7 +102,6 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(s.api_url, "https://abc.execute-api.us-east-1.amazonaws.com")
         self.assertEqual(s.model_id, "us.amazon.nova-pro-v1:0")
         self.assertEqual(s.region, "us-east-1")
-        self.assertEqual(s.order_poll_seconds, 8.0)
 
     def test_valida_urls(self):
         with self.assertRaises(ConfigError):
@@ -112,11 +111,9 @@ class ConfigTest(unittest.TestCase):
         s = load_settings({"STORE_API_URL": "http://localhost:3000", "STORE_URL": "http://localhost:8000"})
         self.assertEqual(s.api_url, "http://localhost:3000")
 
-    def test_poll_limitado(self):
+    def test_modelo_configuravel(self):
         base = {"STORE_API_URL": "https://a.b", "STORE_URL": "https://c.d"}
-        self.assertEqual(load_settings({**base, "ORDER_POLL_SECONDS": "999"}).order_poll_seconds, 20.0)
-        with self.assertRaises(ConfigError):
-            load_settings({**base, "ORDER_POLL_SECONDS": "x"})
+        self.assertEqual(load_settings({**base, "AGENT_MODEL_ID": " us.amazon.nova-lite-v1:0 "}).model_id, "us.amazon.nova-lite-v1:0")
 
 
 if __name__ == "__main__":

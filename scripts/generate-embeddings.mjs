@@ -26,9 +26,15 @@ const OUTPUT_PATH = join(__dirname, "../backend/data/catalog-embeddings.json");
 function buildEmbedText(product) {
     const tags = (product.tags || []).join(", ");
     const mecanicas = (product.mecanicasPrincipais || []).join(", ");
+    // Modos e estilo de combate auditados na Steam (scripts/catalog-metadata.mjs): deixam claro no
+    // vetor que Skyrim é single-player e que Dark Souls III é ação em tempo real, não por turnos.
+    const modos = (product.modos || []).length ? `Modos: ${product.modos.join(", ")}` : "";
+    const combate = product.estiloDeCombate ? `Combate: ${product.estiloDeCombate}` : "";
     return [
         product.nome,
         product.categoria || "",
+        modos,
+        combate,
         tags,
         product.sinopseExpandida || product.descricao || "",
         mecanicas,

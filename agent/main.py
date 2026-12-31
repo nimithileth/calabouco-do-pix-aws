@@ -17,6 +17,7 @@ from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from calabouco_agent.agent_factory import build_agent
 from calabouco_agent.config import load_settings
 from calabouco_agent.runtime import AgentSessions, handle_invocation
+from calabouco_agent.sanitize import remover_raciocinio
 from calabouco_agent.store_api import StoreApi
 
 logging.basicConfig(level=logging.INFO)
@@ -30,7 +31,11 @@ app = BedrockAgentCoreApp()
 
 @app.entrypoint
 def invoke(payload):
-    return handle_invocation(payload, sessions)
+    # O catálogo (GET /products, cache de 60 s) alimenta a conferência anti-alucinação da resposta.
+    resposta = handle_invocation(payload, sessions, catalogo=api.list_products)
+    # Última barreira antes de sair do Runtime: nada de <thinking>...</thinking> no chat.
+    resposta["response"] = remover_raciocinio(resposta.get("response", ""))
+    return resposta
 
 
 if __name__ == "__main__":

@@ -264,7 +264,7 @@
         "@type": "Product",
         "@id": "https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=13",
         "name": "Pillars of Eternity II: Deadfire",
-        "description": "Persiga um deus fugitivo pelos mares do arquipélago Deadfire em um RPG isométrico com narrativa de tirar o fôlego, combate em tempo real com pausa e um sistema de reputação reativo.",
+        "description": "Persiga um deus fugitivo pelos mares do arquipélago Deadfire em um RPG isométrico com narrativa de tirar o fôlego, combate em tempo real com pausa (ou por turnos, no modo opcional) e um sistema de reputação reativo.",
         "image": "https://cdn.akamai.steamstatic.com/steam/apps/560130/library_600x900.jpg",
         "url": "https://d3eiz2ykv9d06r.cloudfront.net/produto.html?id=13",
         "offers": {
@@ -795,6 +795,13 @@
         const message = input.value.trim();
         if (!message || message.length < 1) return;
 
+        // Número de cartão nunca sai do navegador pelo chat (nem é exibido na conversa).
+        if (typeof contemNumeroDeCartao === 'function' && contemNumeroDeCartao(message)) {
+            input.value = '';
+            appendMessage('assistant', MSG_CARTAO_BLOQUEADO);
+            return;
+        }
+
         input.value = '';
         appendMessage('user', message);
 
@@ -824,7 +831,12 @@
                 document.getElementById(loadId)?.remove();
                 const resposta = data.response || 'O Oráculo não respondeu. Tente novamente.';
                 appendMessage('assistant', resposta);
-                if (data.order) anexarPedidoNoChat(data.order);
+                if (data.order) {
+                    anexarPedidoNoChat(data.order, {
+                        apiUrl: chatConfig.apiUrl,
+                        obterToken: () => (obterUsuarioLogado() || {}).token,
+                    });
+                }
                 if (data.sources.length > 0) appendSources(data.sources);
                 // O agente guarda o histórico na sessão do AgentCore; aqui só para o fallback /chat.
                 chatHistory.push({ role: 'user', content: message });

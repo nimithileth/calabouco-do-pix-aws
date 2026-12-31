@@ -152,11 +152,15 @@
     </div>
 
     <script src="auth.js"></script>
+    <script src="pagamento-pedido.js"></script>
     <script>
         let totalBruto = 0;
         let itensAgrupadosGlobais = [];
 
         document.addEventListener('DOMContentLoaded', () => {
+            // checkout.html?pedido=<id>: pagamento de um pedido criado no chat (pagamento-pedido.js).
+            if (typeof iniciarPagamentoPedido === 'function' && iniciarPagamentoPedido()) return;
+
             if (!obterUsuarioLogado()) {
                 window.location.href = 'login.html?redirect=checkout.html';
                 return;
@@ -442,6 +446,9 @@
 
         async function finalizarCompra(event) {
             event.preventDefault();
+            if (typeof pedidoPendenteAtivo === 'function' && pedidoPendenteAtivo()) {
+                return pagarPedidoPendente(event);
+            }
 
             const user = obterUsuarioLogado();
             if (!user) {

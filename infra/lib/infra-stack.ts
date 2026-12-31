@@ -388,6 +388,7 @@ export class InfraStack extends cdk.Stack {
     // GET /search (Desafio 2), GET /products (Desafio 1) e POST /orders com o JWT do cliente.
     // O agente não tem permissão de DynamoDB/EventBridge: só Bedrock (modelo) e as rotas públicas da loja.
     let agentProxyFn: lambda.Function | undefined;
+    let confirmPaymentFn: lambda.Function | undefined;
     let agentRuntime: agentcore.Runtime | undefined;
     if (shoppingAgent) {
       const agentModelParam = new cdk.CfnParameter(this, 'AgentModelId', {
@@ -412,8 +413,6 @@ export class InfraStack extends cdk.Stack {
           STORE_API_URL: httpApi.apiEndpoint,
           STORE_URL: allowedOriginParam ? allowedOriginParam.valueAsString : storeUrl,
           AGENT_MODEL_ID: agentModelParam.valueAsString,
-          // Espera do processOrder (SQS) para devolver as chaves no chat. Abaixo dos 29 s do proxy.
-          ORDER_POLL_SECONDS: '6',
         },
       });
 
@@ -445,6 +444,20 @@ export class InfraStack extends cdk.Stack {
       // Com JWT: o agente cria pedidos em nome do cliente, então só usuário logado conversa com ele.
       // Visitante sem login continua no /chat (RAG do Desafio 2).
       httpApi.addRoutes({ path: '/agent', methods: [apigwv2.HttpMethod.POST], integration: new integrations.HttpLambdaIntegration('AgentProxyIntegration', agentProxyFn), authorizer });
+
+      // Pagamento (simulado) do pedido que o agente criou AGUARDANDO_PAGAMENTO: cartão na página
+      // checkout.html?pedido=<id>, PIX no card do chat. Recebe só { metodoPagamento } (nunca dados
+      // de cartão), passa o pedido para PENDING e publica o mesmo OrderCreated do checkout do site.
+      confirmPaymentFn = new lambda.Function(this, 'ConfirmPaymentFn', {
+        runtime: lambda.Runtime.NODEJS_22_X,
+        handler: 'confirmPayment.handler',
+        code: lambda.Code.fromAsset(path.join(__dirname, '../../backend')),
+        timeout: cdk.Duration.seconds(15),
+        environment: { ORDERS_TABLE: ordersTable.tableName, EVENT_BUS_NAME: eventBus.eventBusName },
+      });
+      ordersTable.grantReadWriteData(confirmPaymentFn);
+      eventBus.grantPutEventsTo(confirmPaymentFn);
+      httpApi.addRoutes({ path: '/orders/{orderId}/pagamento', methods: [apigwv2.HttpMethod.POST], integration: new integrations.HttpLambdaIntegration('ConfirmPaymentIntegration', confirmPaymentFn), authorizer });
     }
 
     // O stage usa routeSettings com as chaves 'POST /chat' e 'GET /search'. Num deploy do zero o
@@ -559,8 +572,11 @@ export class InfraStack extends cdk.Stack {
     const agentProxyErrorsAlarm = agentProxyFn
       ? makeErrorAlarm('AgentProxyErrorsAlarm', 'CalaboucoAgentProxyErrors', agentProxyFn)
       : undefined;
+    const confirmPaymentErrorsAlarm = confirmPaymentFn
+      ? makeErrorAlarm('ConfirmPaymentErrorsAlarm', 'CalaboucoConfirmPaymentErrors', confirmPaymentFn)
+      : undefined;
 
-    [dlqAlarm, processOrderErrorsAlarm, createOrderErrorsAlarm, semanticSearchErrorsAlarm, chatRagErrorsAlarm, api5xxAlarm, chatRagInvocationsAlarm, agentProxyErrorsAlarm]
+    [dlqAlarm, processOrderErrorsAlarm, createOrderErrorsAlarm, semanticSearchErrorsAlarm, chatRagErrorsAlarm, api5xxAlarm, chatRagInvocationsAlarm, agentProxyErrorsAlarm, confirmPaymentErrorsAlarm]
       .forEach((a) => a?.addAlarmAction(snsAction));
 
     // ─── 10. AWS Budget ───────────────────────────────────────────────────────

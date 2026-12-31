@@ -114,6 +114,8 @@ export const handler = async (event) => {
                 imagem: entry.imagem,
                 categoria: entry.categoria,
                 tags: entry.tags || [],
+                modos: entry.modos || [],
+                estiloDeCombate: entry.estiloDeCombate || null,
                 url: `${STORE_URL}/produto.html?id=${entry.id}`,
                 score: cosineSimilarity(queryVec, entry.embedding),
             }))

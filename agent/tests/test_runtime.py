@@ -1,6 +1,6 @@
 import unittest
 
-from calabouco_agent.runtime import AgentSessions, handle_invocation
+from calabouco_agent.runtime import LEMBRETE_IDIOMA, AgentSessions, handle_invocation
 
 SESSAO = "s" * 40
 JWT = "aaa.bbb.ccc"
@@ -43,7 +43,7 @@ class RuntimeTest(unittest.TestCase):
     def test_resposta_normal_e_token_so_durante_o_turno(self):
         s, criados = sessoes()
         r = handle_invocation(payload(), s)
-        self.assertEqual(r, {"response": "eco: Quero um RPG", "order": None, "sources": []})
+        self.assertEqual(r, {"response": f"eco: Quero um RPG\n\n{LEMBRETE_IDIOMA}", "order": None, "sources": []})
         self.assertEqual(criados[0].tokens_vistos, [JWT])
         self.assertIsNone(criados[0].checkout.token)  # descartado depois do turno
         self.assertEqual(criados[0].checkout.user_email, "a@b.com")
@@ -53,7 +53,7 @@ class RuntimeTest(unittest.TestCase):
         handle_invocation(payload(prompt="oi"), s)
         handle_invocation(payload(prompt="quero comprar"), s)
         self.assertEqual(len(criados), 1)
-        self.assertEqual(criados[0].prompts, ["oi", "quero comprar"])
+        self.assertEqual(criados[0].prompts, [f"oi\n\n{LEMBRETE_IDIOMA}", f"quero comprar\n\n{LEMBRETE_IDIOMA}"])
         self.assertEqual(criados[0].checkout.turno, 2)
 
     def test_outro_usuario_na_mesma_sessao_ganha_agente_novo(self):
@@ -101,6 +101,78 @@ class RuntimeTest(unittest.TestCase):
         self.assertTrue(r["error"])
         self.assertIn("meditando", r["response"])
         self.assertNotIn("detalhes internos", "\n".join(logs.output))
+
+    def test_resposta_em_ingles_sem_busca_e_corrigida_para_pt_br(self):
+        catalogo = [{"id": 17, "nome": "Dark Souls III"}, {"id": 3, "nome": "Baldur's Gate 3"}]
+        respostas = iter([
+            "Dark Souls III is not a turn-based RPG. However, I found some games for you.",
+            "Não: **Dark Souls III** é ação em tempo real. Por turnos, temos "
+            "[Baldur's Gate 3](https://loja.test/produto.html?id=3).",
+        ])
+
+        class Agente:
+            def __init__(self, checkout):
+                self.checkout = checkout
+                self.prompts = []
+
+            def __call__(self, prompt):
+                self.prompts.append(prompt)
+                if len(self.prompts) == 2:  # na correção, o agente "chama" buscar_produtos
+                    self.checkout.ferramentas_do_turno.append("buscar_produtos")
+                    self.checkout.conhecer(catalogo)
+                return next(respostas)
+        criados = []
+        s = AgentSessions(lambda c: criados.append(Agente(c)) or criados[-1])
+        with self.assertLogs("calabouco_agent", level="INFO") as logs:
+            r = handle_invocation(payload(prompt="Is Dark Souls III turn-based?"), s, catalogo=lambda: catalogo)
+        self.assertTrue(r["response"].startswith("Não:"))
+        correcao = criados[0].prompts[1]
+        self.assertIn("inglês", correcao)
+        self.assertIn("sem consultá-lo", correcao)
+        self.assertIn("ferramentas=buscar_produtos", "\n".join(logs.output))
+
+    def test_catalogo_indisponivel_nao_derruba_o_turno(self):
+        def quebra():
+            raise RuntimeError("503")
+        s, _ = sessoes()
+        with self.assertLogs("calabouco_agent", level="WARNING"):
+            r = handle_invocation(payload(), s, catalogo=quebra)
+        self.assertTrue(r["response"].startswith("eco: Quero um RPG"))
+
+    def test_link_inventado_pede_correcao_e_resposta_corrigida_passa(self):
+        respostas = iter([
+            "Temos [Persona 5 Royal](https://loja.test/produto.html?id=3).",
+            "Temos [Baldur's Gate 3](https://loja.test/produto.html?id=3).",
+        ])
+
+        class Agente:
+            def __init__(self, checkout):
+                self.prompts = []
+                checkout.conhecer([{"id": 3, "nome": "Baldur's Gate 3"}])
+
+            def __call__(self, prompt):
+                self.prompts.append(prompt)
+                return next(respostas)
+        criados = []
+        s = AgentSessions(lambda c: criados.append(Agente(c)) or criados[-1])
+        with self.assertLogs("calabouco_agent", level="WARNING"):
+            r = handle_invocation(payload(), s)
+        self.assertIn("Baldur's Gate 3", r["response"])
+        self.assertEqual(len(criados[0].prompts), 2)
+        self.assertIn("\"Persona 5 Royal\" (id 3)", criados[0].prompts[1])
+
+    def test_modelo_insiste_em_inventar_e_recebe_mensagem_segura(self):
+        class Agente:
+            def __init__(self, checkout):
+                pass
+
+            def __call__(self, prompt):
+                return "Try [Disgaea 6](https://loja.test/produto.html?id=2)."
+        s = AgentSessions(lambda c: Agente(c))
+        with self.assertLogs("calabouco_agent", level="WARNING"):
+            r = handle_invocation(payload(), s)
+        self.assertNotIn("Disgaea", r["response"])
+        self.assertIn("catálogo", r["response"])
 
     def test_lru_limita_sessoes(self):
         s, _ = sessoes(max_sessions=2)

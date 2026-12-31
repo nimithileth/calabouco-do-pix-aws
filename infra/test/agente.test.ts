@@ -64,7 +64,6 @@ describe('AgentCore Runtime', () => {
         STORE_API_URL: Match.anyValue(),
         STORE_URL: Match.anyValue(),
         AGENT_MODEL_ID: { Ref: 'AgentModelId' },
-        ORDER_POLL_SECONDS: '6',
       }),
     });
   });
@@ -148,11 +147,11 @@ describe('Lambda agentProxy e rota POST /agent', () => {
     });
   });
 
-  it('throttling próprio no stage e stage dependendo das 7 rotas', () => {
+  it('throttling próprio no stage e stage dependendo das 8 rotas', () => {
     const [, stage] = recursos(comAgente, 'AWS::ApiGatewayV2::Stage')[0];
     expect(stage.Properties.RouteSettings['POST /agent']).toEqual({ ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 });
     const rotas = recursos(comAgente, 'AWS::ApiGatewayV2::Route');
-    expect(rotas).toHaveLength(7);
+    expect(rotas).toHaveLength(8);
     expect(stage.DependsOn).toEqual(expect.arrayContaining(rotas.map(([id]) => id)));
   });
 
@@ -161,6 +160,21 @@ describe('Lambda agentProxy e rota POST /agent', () => {
       AlarmName: 'CalaboucoAgentProxyErrors-Desafio3',
       AlarmActions: Match.anyValue(),
     });
+  });
+
+  it('POST /orders/{orderId}/pagamento com JWT, Lambda confirmPayment e alarme', () => {
+    comAgente.hasResourceProperties('AWS::ApiGatewayV2::Route', {
+      RouteKey: 'POST /orders/{orderId}/pagamento',
+      AuthorizationType: 'JWT',
+    });
+    comAgente.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'confirmPayment.handler',
+      Environment: { Variables: { ORDERS_TABLE: Match.anyValue(), EVENT_BUS_NAME: Match.anyValue() } },
+    });
+    comAgente.hasResourceProperties('AWS::CloudWatch::Alarm', { AlarmName: 'CalaboucoConfirmPaymentErrors-Desafio3' });
+    // Só na stack com agente.
+    expect(recursos(semAgente, 'AWS::ApiGatewayV2::Route').map(([, r]) => r.Properties.RouteKey))
+      .not.toContain('POST /orders/{orderId}/pagamento');
   });
 
   it('Output com o ARN do runtime', () => {
