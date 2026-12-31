@@ -34,15 +34,15 @@ INSTRUCAO_CONFIRMAR = (
     "que confirma, chame esta ferramenta de novo com os MESMOS dados e confirmado=true."
 )
 STATUS_AGUARDANDO_PAGAMENTO = "AGUARDANDO_PAGAMENTO"
-INSTRUCAO_CARTAO = (
-    "Pedido criado aguardando pagamento. NÃO peça dados do cartão. Diga ao cliente para clicar no "
-    "botão \"Clique aqui para finalizar a sua compra\" que aparece abaixo da mensagem: ele abre a "
-    "página de checkout da loja, onde o pagamento é feito com segurança. Não escreva links."
+# Texto pronto para o cliente (o modelo repete como está). As regras de comportamento ficam no
+# system prompt: instrução interna aqui vazava para o chat ("NÃO peça dados do cartão...").
+MENSAGEM_CARTAO = (
+    "Pedido criado! Para pagar com cartão, clique em \"Clique aqui para finalizar a sua compra\", "
+    "logo abaixo: a página de checkout da loja abre com o seu pedido e o pagamento é feito por lá."
 )
-INSTRUCAO_PIX = (
-    "Pedido criado aguardando pagamento via PIX (5% de desconto já aplicado). Diga ao cliente que o "
-    "card do PIX aparece abaixo da mensagem, com o QR Code e a chave, e que ele deve tocar em "
-    "\"Confirmar pagamento via PIX\" depois de pagar. Não escreva links."
+MENSAGEM_PIX = (
+    "Pedido criado com 5% de desconto no PIX! O QR Code e a chave aparecem logo abaixo. "
+    "Depois de pagar, toque em \"Confirmar pagamento via PIX\"."
 )
 
 
@@ -319,8 +319,8 @@ class ShoppingTools:
             pedido["endereco"] = resumo["endereco"]
             pedido["destinatario"] = resumo["destinatario"]
         self.session.pedido_do_turno = pedido
-        proximo_passo = INSTRUCAO_PIX if metodo == "pix" else INSTRUCAO_CARTAO
-        return _json({"status": "pedido_aguardando_pagamento", "pedido": pedido, "proximo_passo": proximo_passo})
+        mensagem = MENSAGEM_PIX if metodo == "pix" else MENSAGEM_CARTAO
+        return _json({"status": "pedido_aguardando_pagamento", "pedido": pedido, "mensagem_ao_cliente": mensagem})
 
 
 def build_strands_tools(t: ShoppingTools) -> list:

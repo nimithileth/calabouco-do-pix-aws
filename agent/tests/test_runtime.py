@@ -43,7 +43,9 @@ class RuntimeTest(unittest.TestCase):
     def test_resposta_normal_e_token_so_durante_o_turno(self):
         s, criados = sessoes()
         r = handle_invocation(payload(), s)
-        self.assertEqual(r, {"response": f"eco: Quero um RPG\n\n{LEMBRETE_IDIOMA}", "order": None, "sources": []})
+        # O lembrete interno vai ao modelo, mas não volta para o cliente (remover_instrucoes_internas).
+        self.assertEqual(criados[0].prompts, [f"Quero um RPG\n\n{LEMBRETE_IDIOMA}"])
+        self.assertEqual(r, {"response": "eco: Quero um RPG", "order": None, "sources": []})
         self.assertEqual(criados[0].tokens_vistos, [JWT])
         self.assertIsNone(criados[0].checkout.token)  # descartado depois do turno
         self.assertEqual(criados[0].checkout.user_email, "a@b.com")

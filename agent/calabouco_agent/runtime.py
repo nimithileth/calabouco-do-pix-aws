@@ -25,7 +25,7 @@ from typing import Any, Callable
 
 from .checkout import CheckoutSession
 from .guardrail import problemas_da_resposta
-from .sanitize import MSG_CARTAO_BLOQUEADO, contem_numero_de_cartao, remover_raciocinio
+from .sanitize import MSG_CARTAO_BLOQUEADO, contem_numero_de_cartao, remover_instrucoes_internas, remover_raciocinio
 
 logger = logging.getLogger("calabouco_agent")
 
@@ -157,6 +157,10 @@ def handle_invocation(
         except Exception as err:  # noqa: BLE001 — o cliente recebe mensagem amigável; o log leva só o tipo
             logger.error("Falha no agente: %s", type(err).__name__)
             return _erro(MSG_ERRO)
+        # Rede de segurança: instrução interna repetida pelo modelo não chega ao cliente.
+        texto = remover_instrucoes_internas(texto) or (
+            "Pedido criado! O próximo passo aparece logo abaixo." if sessao.checkout.pedido_do_turno else MSG_SEM_FONTE
+        )
         return {
             "response": texto,
             "order": sessao.checkout.pedido_do_turno,

@@ -166,7 +166,7 @@ function baseCard(cor) {
     const card = document.createElement('div');
     card.className = 'chat-pedido-card';
     card.setAttribute('role', 'status');
-    card.style.cssText = `background:${cor.fundo};border:1px solid ${cor.borda};border-radius:12px;padding:10px 14px;color:#e8e2d0;font-size:12px;line-height:1.6;align-self:stretch;word-break:break-word;box-sizing:border-box;max-width:100%;overflow:hidden;`;
+    card.style.cssText = `background:${cor.fundo};border:1px solid ${cor.borda};border-radius:12px;padding:10px 14px;color:#e8e2d0;font-size:12px;line-height:1.6;align-self:stretch;word-break:break-word;box-sizing:border-box;max-width:100%;flex-shrink:0;overflow:visible;`;
     return card;
 }
 
@@ -421,7 +421,7 @@ function anexarAtalhosDadosSalvos(resposta, emailUsuario, storage) {
         if (!itens || itens.length === 0) return;
         const linha = document.createElement('div');
         linha.className = 'chat-atalhos-salvos';
-        linha.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:#bdb39a;';
+        linha.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:#bdb39a;flex-shrink:0;';
         linha.appendChild(document.createTextNode(tipo === 'emails' ? 'Usar e-mail salvo:' : 'Usar endereço salvo:'));
         itens.forEach((item) => {
             const botao = document.createElement('button');

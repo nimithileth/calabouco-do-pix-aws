@@ -92,6 +92,26 @@ function normalizarCartaoSalvo(dados, agora) {
     return { item: { apelido, ultimos4, nome, validade: validadeTxt } };
 }
 
+/**
+ * Cadastro com os dados completos do cartão fictício (perfil e checkout): nome, número completo,
+ * validade e CVV. Valida o formato e devolve só o que pode ser guardado — o número completo e o
+ * CVV são descartados aqui. Sem Luhn; a validade só precisa ter ano >= ano atual.
+ */
+function normalizarCartaoCompleto(dados, agora) {
+    const d = dados || {};
+    if (limparTextoSalvo(d.nome, 60).length < 3) return { erro: 'Informe o nome impresso no cartão.' };
+    const digitos = String(d.numero || '').replace(/\D/g, '');
+    if (digitos.length < 13 || digitos.length > 19) return { erro: 'Informe o número do cartão (fictício) com 13 a 19 dígitos.' };
+    const erroValidade = validarValidadeCartao(d.validade, agora);
+    if (erroValidade) return { erro: erroValidade };
+    if (!/^\d{3}$/.test(String(d.cvv || '').trim())) return { erro: 'Informe o CVV com 3 dígitos.' };
+    return normalizarCartaoSalvo({ apelido: d.apelido, ultimos4: digitos.slice(-4), nome: d.nome, validade: d.validade }, agora);
+}
+
+function cartaoMascarado(ultimos4) {
+    return `**** **** **** ${ultimos4}`;
+}
+
 function idDadoSalvo(tipo, item) {
     if (tipo === 'emails') return String(item);
     if (tipo === 'enderecos') {
@@ -109,7 +129,11 @@ function normalizarItemSalvo(tipo, valor, agora) {
         const end = normalizarEnderecoSalvo(valor);
         return end ? { item: end } : { erro: 'Endereço incompleto: informe rua e número, bairro, cidade, UF e CEP.' };
     }
-    if (tipo === 'cartoes') return normalizarCartaoSalvo(valor, agora);
+    if (tipo === 'cartoes') {
+        // Cadastro novo (perfil/checkout) traz número completo + CVV; o que já está salvo, só o final.
+        const completo = valor && typeof valor === 'object' && ('numero' in valor || 'cvv' in valor);
+        return completo ? normalizarCartaoCompleto(valor, agora) : normalizarCartaoSalvo(valor, agora);
+    }
     return { erro: 'Tipo de dado inválido.' };
 }
 
@@ -188,7 +212,7 @@ function enderecoSalvoParaChat(e) {
 function descreverDadoSalvo(tipo, item) {
     if (tipo === 'emails') return item;
     if (tipo === 'enderecos') return enderecoSalvoEmLinha(item);
-    return `${item.apelido} • final ${item.ultimos4} • ${item.nome} • ${item.validade}`;
+    return `${item.apelido} • ${cartaoMascarado(item.ultimos4)} • ${item.nome} • ${item.validade}`;
 }
 
 /** "Rua X, 123 - Apto 4, Bairro, Cidade/UF, CEP 00000-000" (resumo do agente) → endereço, ou null. */
@@ -288,6 +312,7 @@ function salvarCartaoDoCheckoutSeMarcado(emailUsuario, storage) {
         numero: (document.getElementById('num-cartao') || {}).value,
         nome: (document.getElementById('nome-cartao') || {}).value,
         validade: (document.getElementById('validade') || {}).value,
+        cvv: (document.getElementById('cvv') || {}).value,
     }, emailUsuario, storage);
     return r.ok ? '' : r.erro;
 }
@@ -298,9 +323,10 @@ const CAMPOS_ENDERECO_PERFIL = [
     ['street', 'Rua e número', 120], ['complement', 'Complemento (opcional)', 60], ['neighborhood', 'Bairro', 80],
     ['city', 'Cidade', 80], ['state', 'UF', 2], ['zipCode', 'CEP', 9],
 ];
+// Cadastro com os dados completos; só apelido, nome, validade e os 4 últimos dígitos são guardados.
 const CAMPOS_CARTAO_PERFIL = [
-    ['apelido', 'Apelido (opcional)', 30], ['ultimos4', '4 últimos dígitos', 4], ['nome', 'Nome no cartão', 60],
-    ['validade', 'Validade (MM/AA)', 7],
+    ['apelido', 'Apelido (opcional)', 30], ['nome', 'Nome no cartão', 60], ['numero', 'Número do cartão (fictício)', 23],
+    ['validade', 'Validade (MM/AA ou MM/AAAA)', 7], ['cvv', 'CVV', 3],
 ];
 
 function montarPainelDadosSalvos(container, emailUsuario, storage) {
@@ -336,8 +362,9 @@ function montarPainelDadosSalvos(container, emailUsuario, storage) {
         if (dados[tipo].length < LIMITE_DADOS_SALVOS) {
             const form = elDadosSalvos('form', { class: 'dados-salvos-form', novalidate: '' });
             campos.forEach(([nome, rotulo, max]) => {
-                const input = elDadosSalvos('input', { type: 'text', name: nome, maxlength: String(max), placeholder: rotulo, 'aria-label': rotulo });
-                form.appendChild(input);
+                const atributos = { type: 'text', name: nome, maxlength: String(max), placeholder: rotulo, 'aria-label': rotulo };
+                if (nome === 'numero' || nome === 'cvv') Object.assign(atributos, { inputmode: 'numeric', autocomplete: 'off' });
+                form.appendChild(elDadosSalvos('input', atributos));
             });
             const erro = elDadosSalvos('p', { class: 'dados-salvos-erro', role: 'alert' });
             const salvar = elDadosSalvos('button', { type: 'submit', class: 'dados-salvos-adicionar' }, 'Salvar');

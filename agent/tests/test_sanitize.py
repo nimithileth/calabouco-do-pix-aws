@@ -1,7 +1,13 @@
 import unittest
 
 from calabouco_agent.runtime import AgentSessions, handle_invocation
-from calabouco_agent.sanitize import MSG_CARTAO_BLOQUEADO, contem_numero_de_cartao, remover_raciocinio
+from calabouco_agent.sanitize import (
+    MSG_CARTAO_BLOQUEADO,
+    contem_numero_de_cartao,
+    remover_instrucoes_internas,
+    remover_raciocinio,
+)
+from calabouco_agent.tools import MENSAGEM_CARTAO, MENSAGEM_PIX
 
 
 class RemoverRaciocinioTest(unittest.TestCase):
@@ -29,6 +35,27 @@ class RemoverRaciocinioTest(unittest.TestCase):
         texto = "Pensando em co-op? **Divinity: Original Sin 2** é por turnos."
         self.assertEqual(remover_raciocinio(f"  {texto}  "), texto)
         self.assertEqual(remover_raciocinio(None), "")
+
+
+class InstrucoesInternasTest(unittest.TestCase):
+    def test_remove_so_as_frases_de_instrucao(self):
+        texto = (
+            "Pedido #2B7D4C1E criado! NÃO peça dados do cartão. Clique no botão abaixo.\n"
+            "Chame esta ferramenta de novo com confirmado=true. [Lembrete da loja: responda em pt-BR.]"
+        )
+        self.assertEqual(remover_instrucoes_internas(texto), "Pedido #2B7D4C1E criado! Clique no botão abaixo.")
+
+    def test_mensagens_do_checkout_sao_para_o_cliente(self):
+        for msg in (MENSAGEM_CARTAO, MENSAGEM_PIX):
+            self.assertEqual(remover_instrucoes_internas(msg), msg)  # nada de instrução interna
+            self.assertNotRegex(msg, r"(?i)n[ãa]o (pe[çc]a|escreva)|diga ao cliente|link")
+        self.assertIn("Clique aqui para finalizar a sua compra", MENSAGEM_CARTAO)
+        self.assertIn("Confirmar pagamento via PIX", MENSAGEM_PIX)
+
+    def test_texto_normal_intacto(self):
+        texto = "Temos **Baldur's Gate 3** por **R$ 199,99**.\n\nQuer mídia digital ou física?"
+        self.assertEqual(remover_instrucoes_internas(texto), texto)
+        self.assertEqual(remover_instrucoes_internas(None), "")
 
 
 class CartaoTest(unittest.TestCase):
@@ -64,6 +91,17 @@ class RuntimeFiltrosTest(unittest.TestCase):
         s, _ = self._sessoes("<thinking>só raciocínio</thinking>")
         r = handle_invocation({"prompt": "oi", "sessionId": "s" * 40}, s)
         self.assertIn("reformular", r["response"])
+
+    def test_instrucao_interna_vazada_nao_chega_ao_cliente(self):
+        vazada = (
+            "Pedido criado aguardando pagamento. NÃO peça dados do cartão. Diga ao cliente para clicar no botão "
+            "\"Clique aqui para finalizar a sua compra\" que aparece abaixo da mensagem. Não escreva links."
+        )
+        s, _ = self._sessoes(vazada)
+        r = handle_invocation({"prompt": "confirmo", "sessionId": "s" * 40}, s)
+        self.assertNotIn("NÃO peça", r["response"])
+        self.assertNotIn("Não escreva links", r["response"])
+        self.assertIn("Pedido criado aguardando pagamento.", r["response"])
 
     def test_cartao_bloqueado_antes_do_modelo(self):
         s, chamadas = self._sessoes("não deveria ser chamado")

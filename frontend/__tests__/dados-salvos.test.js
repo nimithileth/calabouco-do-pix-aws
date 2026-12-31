@@ -158,7 +158,7 @@ describe('checkout.html real', () => {
     const w = paginaReal('checkout.html', comSalvos({ cartoes: [CARTAO] }));
     const select = w.document.getElementById('cartao-salvo');
     expect(select).not.toBeNull();
-    expect(select.options[1].textContent).toBe(`Guilda • final 4242 • Aragorn Filho • 11/${ANO + 1}`);
+    expect(select.options[1].textContent).toBe(`Guilda • **** **** **** 4242 • Aragorn Filho • 11/${ANO + 1}`);
     mudar(w, select, '0');
     expect(w.document.getElementById('nome-cartao').value).toBe('Aragorn Filho');
     expect(w.document.getElementById('validade').value).toBe(`11/${String(ANO + 1).slice(-2)}`);
@@ -175,12 +175,16 @@ describe('checkout.html real', () => {
     w.document.getElementById('nome-cartao').value = 'Legolas';
     w.document.getElementById('num-cartao').value = '5555 4444 3333 2222';
     w.document.getElementById('validade').value = `03/${AA}`;
+    w.document.getElementById('cvv').value = '321';
     w.document.getElementById('apelido-cartao').value = 'Élfico';
     expect(w.salvarCartaoDoCheckoutSeMarcado(USUARIO)).toBe(''); // desmarcado: não salva
     expect(w.lerDadosSalvos(USUARIO).cartoes).toEqual([]);
     w.document.getElementById('salvar-cartao').checked = true;
     expect(w.salvarCartaoDoCheckoutSeMarcado(USUARIO)).toBe('');
     expect(w.lerDadosSalvos(USUARIO).cartoes).toEqual([{ apelido: 'Élfico', ultimos4: '2222', nome: 'Legolas', validade: `03/${ANO}` }]);
+    expect(w.localStorage.getItem(CHAVE)).not.toMatch(/5555|4444 3333|321/); // número completo e CVV descartados
+    w.document.getElementById('cvv').value = '';
+    expect(w.salvarCartaoDoCheckoutSeMarcado(USUARIO)).toMatch(/CVV/); // cadastro exige o CVV
     w.document.getElementById('validade').value = `03/${String(ANO - 1).slice(-2)}`;
     expect(w.salvarCartaoDoCheckoutSeMarcado(USUARIO)).toMatch(/anterior a/);
   });
@@ -258,11 +262,31 @@ describe('perfil: painel de dados salvos', () => {
     const box = w.document.getElementById('box');
     w.montarPainelDadosSalvos(box, USUARIO);
     const form = box.querySelector('[data-tipo="cartoes"] form');
-    form.elements.ultimos4.value = '1234';
     form.elements.nome.value = 'Frodo';
+    form.elements.numero.value = '4000 1234 5678 9010';
     form.elements.validade.value = `05/${ANO - 1}`;
+    form.elements.cvv.value = '123';
     form.dispatchEvent(new w.Event('submit', { cancelable: true }));
     expect(box.querySelector('[data-tipo="cartoes"] .dados-salvos-erro').textContent).toMatch(/anterior a/);
+  });
+
+  it('cadastro completo no perfil: pede nome, número, validade e CVV; guarda só o final e mostra mascarado', () => {
+    const w = pagina(['dados-salvos.js'], corpo);
+    const box = w.document.getElementById('box');
+    w.montarPainelDadosSalvos(box, USUARIO);
+    const form = () => box.querySelector('[data-tipo="cartoes"] form');
+    expect(Array.from(form().querySelectorAll('input'), (i) => i.name)).toEqual(['apelido', 'nome', 'numero', 'validade', 'cvv']);
+    const enviar = (valores) => {
+      Object.entries(valores).forEach(([k, v]) => { form().elements[k].value = v; });
+      form().dispatchEvent(new w.Event('submit', { cancelable: true }));
+      return box.querySelector('[data-tipo="cartoes"] .dados-salvos-erro')?.textContent || '';
+    };
+    expect(enviar({ nome: 'Sam', numero: '123', validade: `01/${AA}`, cvv: '111' })).toMatch(/13 a 19/);
+    expect(enviar({ nome: 'Sam Gamgi', numero: '4000 1234 5678 9010', validade: `01/${AA}`, cvv: '1' })).toMatch(/CVV/);
+    enviar({ apelido: 'Condado', nome: 'Sam Gamgi', numero: '4000 1234 5678 9010', validade: `01/${ANO + 2}`, cvv: '987' });
+    expect(w.lerDadosSalvos(USUARIO).cartoes).toEqual([{ apelido: 'Condado', ultimos4: '9010', nome: 'Sam Gamgi', validade: `01/${ANO + 2}` }]);
+    expect(w.localStorage.getItem(CHAVE)).not.toMatch(/4000|5678|987/);
+    expect(box.querySelector('[data-tipo="cartoes"] li span').textContent).toBe(`Condado • **** **** **** 9010 • Sam Gamgi • 01/${ANO + 2}`);
   });
 
   it('perfil.html carrega o script e monta o painel', () => {
@@ -293,7 +317,11 @@ describe('chat: botão do cartão, atalhos e salvar e-mail/endereço', () => {
     expect(link.style.whiteSpace).toBe('normal');
     expect(link.style.fontSize).toBe('12px');
     expect(card.style.boxSizing).toBe('border-box');
+    // Item de coluna flex com max-height: não pode encolher nem esconder o conteúdo (era cortado).
+    expect(card.style.flexShrink).toBe('0');
+    expect(card.style.overflow).toBe('visible');
     const css = ler('style.css');
+    expect(css).toMatch(/#chat-messages > \* \{\s*flex-shrink: 0;/);
     expect(css).toMatch(/\.chat-pedido-card \.chat-link-checkout \{[^}]*box-sizing: border-box;[^}]*max-width: 100%;/);
   });
 
@@ -348,6 +376,19 @@ describe('chat: botão do cartão, atalhos e salvar e-mail/endereço', () => {
     expect(html).toMatch(/emailUsuario: usuario\.email/);
     expect(html).toMatch(/anexarAtalhosDadosSalvos\(resposta, usuario\.email\)/);
   });
+});
+
+describe('logotipo no header de todas as páginas', () => {
+  it.each(['index.html', 'carrinho.html', 'checkout.html', 'login.html', 'perfil.html', 'produto.html', 'como-fiz.html'])(
+    '%s usa o logo com link para index.html',
+    (arquivo) => {
+      const doc = new JSDOM(ler(arquivo)).window.document;
+      const link = doc.querySelector('header h1 a.logo-link');
+      expect(link.getAttribute('href')).toBe('index.html');
+      expect(link.querySelector('img.logo-header').getAttribute('src')).toBe('logo-sem-fundo.png');
+      expect(link.querySelector('img').getAttribute('alt')).toBe('Calabouço do Pix');
+    },
+  );
 });
 
 describe('logout apaga os dados salvos', () => {

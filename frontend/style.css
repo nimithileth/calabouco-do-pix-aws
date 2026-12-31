@@ -2630,9 +2630,17 @@ body.carrinho-aberto #chat-widget {
 }
 
 /* ── Chat: card do pedido e botão "Clique aqui para finalizar a sua compra" ── */
+/* #chat-messages é uma coluna flex com max-height: os itens não podem encolher (o card era cortado);
+   quem rola é o container. */
+#chat-messages > * {
+    flex-shrink: 0;
+}
+
 .chat-pedido-card {
     box-sizing: border-box;
     max-width: 100%;
+    flex-shrink: 0;
+    overflow: visible;
 }
 
 .chat-pedido-card .chat-link-checkout {

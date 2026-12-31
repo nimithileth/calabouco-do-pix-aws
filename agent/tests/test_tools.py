@@ -132,7 +132,7 @@ class CheckoutDigitalTest(unittest.TestCase):
         self.assertEqual(pedido["desconto"], 10.0)
         self.assertEqual(pedido["numero"], corpo["idempotencyKey"][:8].upper())
         self.assertNotIn("chaves", pedido)  # chave só depois do pagamento
-        self.assertIn("Confirmar pagamento via PIX", r2["proximo_passo"])
+        self.assertIn("Confirmar pagamento via PIX", r2["mensagem_ao_cliente"])
         self.assertEqual(sessao.pedido_do_turno, pedido)
         self.assertEqual(sessao.pendentes, {})
 
@@ -144,8 +144,11 @@ class CheckoutDigitalTest(unittest.TestCase):
         r = json.loads(tools.iniciar_checkout_digital(3, "a@b.com", "cartao", confirmado=True))
         self.assertEqual(r["pedido"]["metodo"], "cartao")
         self.assertEqual(r["pedido"]["totalFinal"], 199.99)
-        self.assertIn("Clique aqui para finalizar a sua compra", r["proximo_passo"])
-        self.assertIn("NÃO peça dados do cartão", r["proximo_passo"])
+        self.assertIn("Clique aqui para finalizar a sua compra", r["mensagem_ao_cliente"])
+        # Texto vai para o cliente: sem instrução interna (antes vazava "NÃO peça dados do cartão").
+        self.assertNotIn("NÃO peça", r["mensagem_ao_cliente"])
+        self.assertNotIn("Não escreva links", r["mensagem_ao_cliente"])
+        self.assertNotIn("proximo_passo", r)
 
     def test_confirmado_no_mesmo_turno_nao_cria_pedido(self):
         api = FakeApi()

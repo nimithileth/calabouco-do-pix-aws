@@ -260,7 +260,7 @@ Dados de cartão nunca passam pelo modelo, pelo histórico da sessão nem pelos 
 
 `frontend/dados-salvos.js` guarda até **2 e-mails de entrega digital**, **2 endereços físicos** e **2 cartões fictícios** por usuário, no `localStorage` do navegador (chave `calabouco_dadosSalvos:<e-mail>`), sem infra nova e sem dado pessoal no backend. O logout explícito apaga essas chaves, como já faz com perfil e carrinho.
 
-- **Cartão:** só apelido, 4 últimos dígitos, nome e validade, sem bandeira. Nunca o número completo nem o CVV. A única regra de validade é o ano não ser anterior ao ano atual (`ano >= new Date().getFullYear()`), sem Luhn nem checagem de número real. A mesma regra vale no pagamento do pedido do chat (`validarCartaoFicticio`).
+- **Cartão:** o cadastro (perfil e checkout) pede nome, número completo, validade (MM/AA ou MM/AAAA) e CVV, mas só guarda apelido, 4 últimos dígitos, nome e validade, sem bandeira. O número completo e o CVV são descartados ao salvar, e a exibição é mascarada (`**** **** **** 1234`). A única regra de validade é o ano não ser anterior ao ano atual (`ano >= new Date().getFullYear()`), sem Luhn nem checagem de número real. A mesma regra vale no pagamento do pedido do chat (`validarCartaoFicticio`).
 - **`checkout.html`:** seletor "Cartão salvo" (preenche nome e validade e dispensa o número; o CVV continua sendo pedido) e caixa "Salvar este cartão fictício". No modal de entrega, seletor "E-mail salvo"/"Endereço salvo" que preenche os campos e caixa "Salvar este e-mail/endereço". Se já houver 2, a entrega segue e só aparece o aviso.
 - **`perfil.html`:** painel "Dados salvos" para ver, adicionar e remover cada item.
 - **Chat:** quando o agente pede e-mail ou endereço, aparecem atalhos com os dados salvos que preenchem a caixa de mensagem (o cliente revisa e envia; o endereço vai no formato que o agente já lê). O card do pedido tem "💾 Salvar este e-mail" ou "Salvar este endereço". Cartão nunca passa pelo chat: só se escolhe ou salva cartão na página de checkout.
@@ -476,7 +476,7 @@ calabouco-do-pix-aws/
 │   │   ├── agent_factory.py    # Agent do Strands + BedrockModel
 │   │   ├── prompt.py
 │   │   └── config.py
-│   └── tests/                  # 90 testes (unittest), com o SDK real do Strands e do AgentCore
+│   └── tests/                  # 94 testes (unittest), com o SDK real do Strands e do AgentCore
 ├── backend/                    # Lambdas Node.js (.mjs)
 │   ├── agentProxy.mjs          # Desafio 3: POST /agent (JWT) → InvokeAgentRuntime; barra cartão e <thinking>
 │   ├── confirmPayment.mjs      # Desafio 3: POST /orders/{id}/pagamento (pagamento simulado → OrderCreated)
@@ -581,15 +581,15 @@ node seed.mjs
 
 ## 🧪 Testes automatizados
 
-1.063 testes passando localmente. Os de Node (infra, backend e frontend) também rodam no GitHub Actions a cada push/PR para `main`.
+1.075 testes passando localmente. Os de Node (infra, backend e frontend) também rodam no GitHub Actions a cada push/PR para `main`.
 
 | Suíte | Testes | Comando |
 |---|---|---|
 | Infra CDK (`infra/`) | 122 | `node node_modules/jest/bin/jest.js --no-coverage --forceExit` |
 | Backend (`backend/`) | 445 | `node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --forceExit` |
-| Frontend (`frontend/__tests__/`) | 406 | `node node_modules/jest/bin/jest.js --no-coverage --forceExit` |
-| Agente Python (`agent/`) | 90 | `python -m unittest discover -s tests -t .` (com `pip install -r requirements.txt`) |
-| **Total** | **1.063** | |
+| Frontend (`frontend/__tests__/`) | 414 | `node node_modules/jest/bin/jest.js --no-coverage --forceExit` |
+| Agente Python (`agent/`) | 94 | `python -m unittest discover -s tests -t .` (com `pip install -r requirements.txt`) |
+| **Total** | **1.075** | |
 
 Novos nesta rodada: remoção de `<thinking>` (inglês, maiúsculas, quebras de linha, tag sem fechamento) no agente, no proxy e no navegador; conferência anti-alucinação (`test_guardrail.py`: a resposta real que vazou no ar, id trocado, nome inventado sem link, jogo citado sem busca, resposta em inglês, rótulos do checkout que não são jogos) com correção e aviso seguro; bloqueio de número de cartão nas três camadas sem chamar o modelo nem logar; `atende_ao_pedido` (Dark Souls III não passa como "por turnos", Skyrim não passa como "multiplayer"); metadados auditados de todos os 20 jogos; `createOrder` com `pagamentoPosterior`; `confirmPayment` (dono, método, idempotência, corrida, 503, dados de cartão ignorados); card do cartão com o link do checkout, card do PIX com QR, chave, COPIAR e confirmação; e a página `checkout.html?pedido=`.
 
@@ -626,7 +626,7 @@ node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --for
 
 Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (401 sem e-mail no JWT, server-side pricing em centavos com PIX exato, sanitização de quantidade, limite de 50 itens e de 200 unidades, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo, body inválido → 400, `idempotencyKey` (reenvio, 409, chave inválida), 503 quando o `PutEvents` lança ou devolve `FailedEntryCount`/`ErrorCode`, log sem objeto do SDK nem e-mail), processOrder (SQS + idempotência + batch multi-record + uma chave por unidade), getOrders (JWT + 403 + log sanitizado + paginação por `LastEvaluatedKey`), getProducts, semanticSearch (cosseno + fallback + query vazia/controles sem chamar o Bedrock), chatRag (RAG + anti-alucinação + mismatch id/nome + empate e limite de preço + validação do histórico + body `null` → 400 + regex de preço que ignora "até 4 jogadores" + "mais caro" que ignora "mais características" + `stripInternalIds` sem corromper texto), catalogData (embeddings × `products.json`, `planos` do WoW), `Content-Type` com `charset=utf-8` nos handlers.
 
-### Frontend (`frontend/__tests__/`) — 406 testes
+### Frontend (`frontend/__tests__/`) — 414 testes
 
 Dados salvos (21 novos, `dados-salvos.test.js`): limite de 2 por tipo e por usuário sem duplicar, cartão só com apelido/final/nome/validade (sem número completo nem CVV no storage), validade com ano >= ano atual (sem Luhn), dado corrompido ou cartão vencido ignorado, endereço do resumo do agente, `checkout.html` real (cartão salvo preenche e dispensa o número; e-mail e endereço salvos no modal de entrega; limite cheio só avisa), painel do perfil sem XSS, atalhos e "Salvar" no chat (nunca cartão), botão do cartão dentro do card e logout apagando os dados.
 

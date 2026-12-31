@@ -31,6 +31,28 @@ def remover_raciocinio(texto: str) -> str:
     return limpo.strip()
 
 
+# Frases de instrução interna (ferramentas/prompt) que o modelo às vezes repete para o cliente.
+_INSTRUCAO_INTERNA = re.compile(
+    r"n[ãa]o\s+pe[çc]a\s+dados\s+do\s+cart[ãa]o|n[ãa]o\s+escreva\s+links|confirmado\s*=\s*(true|false)"
+    r"|chame\s+(esta|a)\s+ferramenta|mensagem_ao_cliente|proximo_passo|instru[çc][õo]es\s+internas"
+    r"|\[verifica[çc][ãa]o\s+autom[áa]tica|\[lembrete\s+da\s+loja",
+    re.IGNORECASE,
+)
+_FRASES = re.compile(r"(?<=[.!?])\s+")
+
+
+def remover_instrucoes_internas(texto: str) -> str:
+    """Tira da resposta as frases que repetem instrução interna; o resto fica como está."""
+    if not isinstance(texto, str):
+        return ""
+    linhas = []
+    for linha in texto.split("\n"):
+        frases = [f for f in _FRASES.split(linha) if not _INSTRUCAO_INTERNA.search(f)]
+        if frases or not linha.strip():
+            linhas.append(" ".join(frases))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(linhas)).strip()
+
+
 def contem_numero_de_cartao(texto: str) -> bool:
     """13 a 19 dígitos seguidos, aceitando um espaço, ponto ou hífen entre eles."""
     if not isinstance(texto, str):
