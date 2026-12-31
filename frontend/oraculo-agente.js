@@ -166,7 +166,7 @@ function baseCard(cor) {
     const card = document.createElement('div');
     card.className = 'chat-pedido-card';
     card.setAttribute('role', 'status');
-    card.style.cssText = `background:${cor.fundo};border:1px solid ${cor.borda};border-radius:12px;padding:10px 14px;color:#e8e2d0;font-size:12px;line-height:1.6;align-self:stretch;word-break:break-word;`;
+    card.style.cssText = `background:${cor.fundo};border:1px solid ${cor.borda};border-radius:12px;padding:10px 14px;color:#e8e2d0;font-size:12px;line-height:1.6;align-self:stretch;word-break:break-word;box-sizing:border-box;max-width:100%;overflow:hidden;`;
     return card;
 }
 
@@ -201,7 +201,10 @@ function criarCardCartao(order) {
         link.className = 'btn-confirmar chat-link-checkout';
         link.href = `checkout.html?pedido=${encodeURIComponent(order.orderId)}`;
         link.textContent = 'Clique aqui para finalizar a sua compra';
-        link.style.cssText = 'display:block;text-align:center;text-decoration:none;margin-top:8px;padding:10px;font-size:13px;';
+        // .btn-confirmar tem width:100% + padding de 15px; num <a> (content-box) isso estourava o card.
+        link.style.cssText = 'display:block;box-sizing:border-box;width:fit-content;max-width:100%;margin:8px auto 0;'
+            + 'padding:8px 14px;font-size:12px;line-height:1.35;text-align:center;white-space:normal;'
+            + 'overflow-wrap:anywhere;text-decoration:none;';
         card.appendChild(link);
     }
     const nota = document.createElement('div');
@@ -366,7 +369,83 @@ function criarCardPedido(order, opcoes) {
     return criarCardConcluido(order);
 }
 
-/** Adiciona o card ao chat. `contexto` = { apiUrl, obterToken } para o botão do PIX. */
+/**
+ * Botão "Salvar este e-mail/endereço" no card do pedido (dados-salvos.js). Cartão nunca:
+ * os dados do cartão só existem na página de checkout.
+ */
+function criarBotaoSalvarEntrega(order, emailUsuario, storage) {
+    if (typeof salvarDadoSalvo !== 'function' || !emailUsuario) return null;
+    const fisica = order.tipo === 'fisica';
+    const valor = fisica
+        ? (typeof enderecoDoTextoDoPedido === 'function' ? enderecoDoTextoDoPedido(order.endereco) : null)
+        : order.email;
+    if (!valor) return null;
+    const caixa = document.createElement('div');
+    caixa.className = 'chat-salvar-entrega';
+    caixa.style.cssText = 'margin-top:6px;';
+    const botao = document.createElement('button');
+    botao.type = 'button';
+    botao.className = 'chat-atalho-salvo';
+    botao.textContent = fisica ? '💾 Salvar este endereço' : '💾 Salvar este e-mail';
+    const status = document.createElement('span');
+    status.setAttribute('aria-live', 'polite');
+    status.style.cssText = 'margin-left:6px;color:#bdb39a;';
+    botao.addEventListener('click', () => {
+        const r = salvarDadoSalvo(fisica ? 'enderecos' : 'emails', valor, emailUsuario, storage);
+        status.textContent = r.ok ? 'Salvo! Aparece no checkout e em Meu Perfil.' : r.erro;
+        if (r.ok) botao.disabled = true;
+    });
+    caixa.append(botao, status);
+    return caixa;
+}
+
+/** O que a resposta do agente está pedindo: e-mail e/ou endereço. */
+function dadosPedidosNaResposta(texto) {
+    const t = String(texto || '');
+    const tipos = [];
+    if (/e-?mail/i.test(t)) tipos.push('emails');
+    if (/endere[cç]o/i.test(t)) tipos.push('enderecos');
+    return tipos;
+}
+
+/**
+ * Quando o agente pede e-mail ou endereço e o cliente tem dados salvos, mostra atalhos que
+ * preenchem a caixa do chat (o cliente revisa e envia). Nada é enviado sozinho.
+ */
+function anexarAtalhosDadosSalvos(resposta, emailUsuario, storage) {
+    const container = document.getElementById('chat-messages');
+    if (!container || typeof lerDadosSalvos !== 'function' || !emailUsuario) return;
+    const dados = lerDadosSalvos(emailUsuario, storage);
+    dadosPedidosNaResposta(resposta).forEach((tipo) => {
+        const itens = dados[tipo];
+        if (!itens || itens.length === 0) return;
+        const linha = document.createElement('div');
+        linha.className = 'chat-atalhos-salvos';
+        linha.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:#bdb39a;';
+        linha.appendChild(document.createTextNode(tipo === 'emails' ? 'Usar e-mail salvo:' : 'Usar endereço salvo:'));
+        itens.forEach((item) => {
+            const botao = document.createElement('button');
+            botao.type = 'button';
+            botao.className = 'chat-atalho-salvo';
+            botao.textContent = tipo === 'emails' ? item : (item.complement ? `${item.street} (${item.complement})` : item.street);
+            botao.title = descreverDadoSalvo(tipo, item);
+            botao.addEventListener('click', () => {
+                const input = document.getElementById('chat-input');
+                if (!input) return;
+                input.value = tipo === 'emails' ? item : enderecoSalvoParaChat(item);
+                input.focus();
+            });
+            linha.appendChild(botao);
+        });
+        container.appendChild(linha);
+    });
+    container.scrollTop = container.scrollHeight;
+}
+
+/**
+ * Adiciona o card ao chat. `contexto` = { apiUrl, obterToken, emailUsuario }: o token serve ao
+ * botão do PIX; o e-mail do usuário, ao "Salvar este e-mail/endereço".
+ */
 function anexarPedidoNoChat(order, contexto) {
     const container = document.getElementById('chat-messages');
     if (!container || !order) return;
@@ -377,6 +456,9 @@ function anexarPedidoNoChat(order, contexto) {
             orderId: pedido.orderId,
         }),
     } : undefined;
-    container.appendChild(criarCardPedido(order, opcoes));
+    const card = criarCardPedido(order, opcoes);
+    const salvar = contexto && contexto.emailUsuario ? criarBotaoSalvarEntrega(order, contexto.emailUsuario) : null;
+    if (salvar) card.appendChild(salvar);
+    container.appendChild(card);
     container.scrollTop = container.scrollHeight;
 }

@@ -28,19 +28,26 @@ function pedidoPendenteAtivo() {
     return pedidoPendente !== null;
 }
 
-/** Validação local do cartão fictício. Devolve '' se ok ou a mensagem de erro. */
-function validarCartaoFicticio({ nome, numero, validade, cvv }) {
+/**
+ * Validação local do cartão fictício. Devolve '' se ok ou a mensagem de erro.
+ * Sem Luhn nem checagem de número real; a validade só precisa ter ano >= ano atual.
+ * Com um cartão salvo escolhido (`cartaoSalvo`), o número não é pedido (só o CVV).
+ */
+function validarCartaoFicticio({ nome, numero, validade, cvv, cartaoSalvo }, agora) {
     const digitos = String(numero || '').replace(/\D/g, '');
     if (String(nome || '').trim().length < 3) return 'Informe o nome impresso no cartão.';
-    if (digitos.length < 13 || digitos.length > 19) return 'Informe um número de cartão (fictício) com 13 a 19 dígitos.';
-    const m = /^(\d{2})\/(\d{2})$/.exec(String(validade || '').trim());
+    if (!cartaoSalvo && (digitos.length < 13 || digitos.length > 19)) return 'Informe um número de cartão (fictício) com 13 a 19 dígitos.';
+    const m = /^(\d{2})\/(\d{2}|\d{4})$/.exec(String(validade || '').trim());
     if (!m || Number(m[1]) < 1 || Number(m[1]) > 12) return 'Informe a validade no formato MM/AA.';
+    const ano = m[2].length === 2 ? 2000 + Number(m[2]) : Number(m[2]);
+    const anoAtual = (agora || new Date()).getFullYear();
+    if (ano < anoAtual) return `O ano de validade não pode ser anterior a ${anoAtual}.`;
     if (!/^\d{3}$/.test(String(cvv || '').trim())) return 'Informe o CVV com 3 dígitos.';
     return '';
 }
 
 function descartarDadosCartao() {
-    ['nome-cartao', 'num-cartao', 'validade', 'cvv'].forEach((id) => {
+    ['nome-cartao', 'num-cartao', 'validade', 'cvv', 'apelido-cartao'].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
@@ -154,15 +161,25 @@ async function pagarPedidoPendente(event) {
     }
 
     if (pedido.metodoPagamento === 'cartao') {
+        const cartaoSalvo = typeof obterCartaoSalvoEscolhido === 'function' ? obterCartaoSalvoEscolhido() : null;
         const erro = validarCartaoFicticio({
             nome: document.getElementById('nome-cartao').value,
             numero: document.getElementById('num-cartao').value,
             validade: document.getElementById('validade').value,
             cvv: document.getElementById('cvv').value,
+            cartaoSalvo,
         });
         if (erro) {
             alert(erro);
             return;
+        }
+        // "Salvar este cartão": guarda só apelido, final, nome e validade (dados-salvos.js).
+        if (typeof salvarCartaoDoCheckoutSeMarcado === 'function') {
+            const erroSalvar = salvarCartaoDoCheckoutSeMarcado(user.email);
+            if (erroSalvar) {
+                alert(erroSalvar);
+                return;
+            }
         }
         // Pagamento simulado: os dados do cartão são descartados aqui e não vão para a API.
         descartarDadosCartao();

@@ -160,7 +160,7 @@
             <p style="margin-top: 10px;">
                 Toda a infraestrutura é definida como código em
                 <strong>AWS CDK TypeScript</strong> — nenhum recurso criado manualmente no console.
-                1.042 testes automatizados (infra + backend + frontend + agente) garantem que nada quebra a cada push.
+                1.063 testes automatizados (infra + backend + frontend + agente) garantem que nada quebra a cada push.
             </p>
             <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
                 <span class="cmf-tag">Node.js 22</span>
@@ -171,7 +171,7 @@
                 <span class="cmf-tag">Bedrock AgentCore</span>
                 <span class="cmf-tag">Python 3.12</span>
                 <span class="cmf-tag">GitHub Actions</span>
-                <span class="cmf-tag">1.042 testes</span>
+                <span class="cmf-tag">1.063 testes</span>
             </div>
         </div>
 
@@ -582,6 +582,20 @@ Strands Agent (us.amazon.nova-pro-v1:0) com 4 ferramentas
                 com o botão COPIAR) e o botão <strong>CONFIRMAR PAGAMENTO VIA PIX</strong>. A Lambda
                 <code>confirmPayment</code> simula o pagamento, passa o pedido para <code>PENDING</code> e publica
                 o mesmo <code>OrderCreated</code> do site; o <code>processOrder</code> gera a chave ou confirma o envio.
+                O botão do cartão fica centralizado e dentro do balão do chat (<code>box-sizing: border-box</code>,
+                <code>max-width: 100%</code>, fonte menor e quebra de linha permitida).
+            </p>
+
+            <h3>E-mails, endereços e cartões fictícios salvos</h3>
+            <p>
+                O <code>dados-salvos.js</code> guarda até 2 e-mails de entrega digital, 2 endereços físicos e
+                2 cartões fictícios por usuário, no navegador (sem infra nova e sem dado pessoal no backend); o
+                logout apaga tudo, como já acontece com o perfil e o carrinho. Do cartão ficam só apelido,
+                4 últimos dígitos, nome e validade, nunca o número completo nem o CVV, e a única regra é o ano de
+                validade não ser anterior ao ano atual (sem Luhn). No <code>checkout.html</code> dá para escolher
+                um cartão, e-mail ou endereço salvo, ou salvar um novo; no <code>perfil.html</code>, gerenciar a
+                lista; no chat, quando o Oráculo pede e-mail ou endereço, aparecem atalhos que preenchem a caixa de
+                mensagem, e o card do pedido oferece "Salvar este e-mail/endereço". Cartão nunca passa pelo chat.
             </p>
 
             <h3>Catálogo auditado na Steam</h3>
@@ -652,7 +666,7 @@ Strands Agent (us.amazon.nova-pro-v1:0) com 4 ferramentas
         <div class="cmf-section">
             <h2>Testes automatizados e documentação</h2>
             <p>
-                O projeto tem <strong>1.042 testes</strong> distribuídos em quatro suites
+                O projeto tem <strong>1.063 testes</strong> distribuídos em quatro suites
                 independentes. As três de Node rodam no GitHub Actions a cada push ou pull
                 request para <code>main</code>:
             </p>
@@ -702,7 +716,8 @@ Strands Agent (us.amazon.nova-pro-v1:0) com 4 ferramentas
                     (inclusive os <code>planos</code> do WoW).
                 </li>
                 <li>
-                    <strong>Frontend (385 testes):</strong> inclui os cards do cartão e do PIX, a página
+                    <strong>Frontend (406 testes):</strong> inclui os dados salvos (limite de 2, cartão sem número
+                    completo nem CVV, ano de validade, checkout/perfil/chat reais e logout), os cards do cartão e do PIX, a página
                     <code>checkout.html?pedido=</code>, o chat usando <code>/agent</code>
                     com login e <code>/chat</code> sem login, e o card do pedido sem XSS. Lógica de auth (JWT válido,
                     expirado e malformado, no <code>auth.js</code> real, que não usa mais

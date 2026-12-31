@@ -231,6 +231,7 @@ flowchart LR
 | AgentCore Runtime | **Direct code deployment**: o CDK zipa `agent/dist`, envia ao bucket de assets (S3) e cria o `AWS::BedrockAgentCore::Runtime` com `PYTHON_3_12` e entrypoint `main.py`. Não há imagem nem repositório ECR, o que mantém a proposta serverless mais enxuta. |
 | `backend/agentProxy.mjs` | Lambda da rota `POST /agent` (JWT do Cognito obrigatório, throttling 2 req/s, burst 5, alarme de erros). Valida a mensagem, prende a sessão ao usuário e chama `InvokeAgentRuntime`. |
 | `frontend/oraculo-agente.js` | Com login e `agentEnabled: true` no `config.json`, o chat usa `/agent` e mostra um card do pedido (número, total, chaves ou endereço), montado só com `textContent`. Sem login, o chat continua no RAG do `/chat`. |
+| `frontend/dados-salvos.js` | Até 2 e-mails, 2 endereços e 2 cartões fictícios por usuário (no navegador), usados no checkout, no perfil e nos atalhos do chat. |
 
 **As 4 ferramentas do agente** (`agent/calabouco_agent/tools.py`):
 
@@ -253,6 +254,16 @@ Dados de cartão nunca passam pelo modelo, pelo histórico da sessão nem pelos 
 - **PIX:** o chat mostra um card com o mesmo visual do checkout da loja: selo **PIX 5% OFF** com o desconto já aplicado, QR Code com o castelo 🏰, **CHAVE PIX (FICTÍCIA)** `calabouco-do-pix@dungeon.com` com o botão **COPIAR**, a legenda "Escaneie o QR Code ou copie a chave." e o botão amarelo **CONFIRMAR PAGAMENTO VIA PIX**. O botão chama a mesma rota e, quando o `processOrder` confirma, troca o card pela chave digital ou pelo resumo do envio físico.
 - **`backend/confirmPayment.mjs`** (`POST /orders/{orderId}/pagamento`, JWT): confere dono e método do pedido, passa `AGUARDANDO_PAGAMENTO → PENDING` com escrita condicional, marca `pagamentoSimulado: true` e publica o mesmo `OrderCreated` do checkout do site. Daí em diante é o fluxo do Desafio 1 (EventBridge → SQS → `processOrder`). Repetir a confirmação é seguro.
 - Pedidos ainda não pagos aparecem em Meu Perfil com o link "Finalizar pagamento"; os pagos mostram as chaves (digital) ou a cidade de envio (físico).
+- O botão "Clique aqui para finalizar a sua compra" fica centralizado e dentro do balão do chat (`box-sizing: border-box`, `max-width: 100%`, fonte e padding menores, quebra de linha permitida). Antes, o `width: 100%` + `padding` do `.btn-confirmar` num `<a>` estourava a borda do card.
+
+### E-mails, endereços e cartões fictícios salvos
+
+`frontend/dados-salvos.js` guarda até **2 e-mails de entrega digital**, **2 endereços físicos** e **2 cartões fictícios** por usuário, no `localStorage` do navegador (chave `calabouco_dadosSalvos:<e-mail>`), sem infra nova e sem dado pessoal no backend. O logout explícito apaga essas chaves, como já faz com perfil e carrinho.
+
+- **Cartão:** só apelido, 4 últimos dígitos, nome e validade, sem bandeira. Nunca o número completo nem o CVV. A única regra de validade é o ano não ser anterior ao ano atual (`ano >= new Date().getFullYear()`), sem Luhn nem checagem de número real. A mesma regra vale no pagamento do pedido do chat (`validarCartaoFicticio`).
+- **`checkout.html`:** seletor "Cartão salvo" (preenche nome e validade e dispensa o número; o CVV continua sendo pedido) e caixa "Salvar este cartão fictício". No modal de entrega, seletor "E-mail salvo"/"Endereço salvo" que preenche os campos e caixa "Salvar este e-mail/endereço". Se já houver 2, a entrega segue e só aparece o aviso.
+- **`perfil.html`:** painel "Dados salvos" para ver, adicionar e remover cada item.
+- **Chat:** quando o agente pede e-mail ou endereço, aparecem atalhos com os dados salvos que preenchem a caixa de mensagem (o cliente revisa e envia; o endereço vai no formato que o agente já lê). O card do pedido tem "💾 Salvar este e-mail" ou "Salvar este endereço". Cartão nunca passa pelo chat: só se escolhe ou salva cartão na página de checkout.
 
 ### Sem raciocínio interno no chat
 
@@ -504,6 +515,7 @@ calabouco-do-pix-aws/
 │   ├── index.html              # Home com JSON-LD, OG, busca IA, chat Oráculo
 │   ├── oraculo-agente.js       # Desafio 3: chat → POST /agent, card do cartão (link) e card do PIX
 │   ├── pagamento-pedido.js     # Desafio 3: checkout.html?pedido=<id> (pagamento com cartão fora do chat)
+│   ├── dados-salvos.js         # Desafio 3: até 2 e-mails, endereços e cartões fictícios salvos por usuário
 │   ├── logo-sem-fundo.png
 │   ├── og-cover.jpeg
 │   ├── llms.txt
@@ -515,6 +527,8 @@ calabouco-do-pix-aws/
 │       ├── app.test.js         # carrinho, renderMarkdownSafe, montarItemPedido
 │       ├── auth.test.js
 │       ├── paginas-reais.test.js  # scripts/páginas reais em jsdom: login, busca, carrinho, sessão
+│       ├── oraculo-agente.test.js # chat com o agente, cards do cartão e do PIX
+│       ├── dados-salvos.test.js   # e-mails, endereços e cartões fictícios salvos (21 testes)
 │       └── package.json
 ├── infra/                      # IaC AWS CDK (TypeScript)
 │   ├── bin/infra.ts
@@ -567,15 +581,15 @@ node seed.mjs
 
 ## 🧪 Testes automatizados
 
-1.042 testes passando localmente. Os de Node (infra, backend e frontend) também rodam no GitHub Actions a cada push/PR para `main`.
+1.063 testes passando localmente. Os de Node (infra, backend e frontend) também rodam no GitHub Actions a cada push/PR para `main`.
 
 | Suíte | Testes | Comando |
 |---|---|---|
 | Infra CDK (`infra/`) | 122 | `node node_modules/jest/bin/jest.js --no-coverage --forceExit` |
 | Backend (`backend/`) | 445 | `node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --forceExit` |
-| Frontend (`frontend/__tests__/`) | 385 | `node node_modules/jest/bin/jest.js --no-coverage --forceExit` |
+| Frontend (`frontend/__tests__/`) | 406 | `node node_modules/jest/bin/jest.js --no-coverage --forceExit` |
 | Agente Python (`agent/`) | 90 | `python -m unittest discover -s tests -t .` (com `pip install -r requirements.txt`) |
-| **Total** | **1.042** | |
+| **Total** | **1.063** | |
 
 Novos nesta rodada: remoção de `<thinking>` (inglês, maiúsculas, quebras de linha, tag sem fechamento) no agente, no proxy e no navegador; conferência anti-alucinação (`test_guardrail.py`: a resposta real que vazou no ar, id trocado, nome inventado sem link, jogo citado sem busca, resposta em inglês, rótulos do checkout que não são jogos) com correção e aviso seguro; bloqueio de número de cartão nas três camadas sem chamar o modelo nem logar; `atende_ao_pedido` (Dark Souls III não passa como "por turnos", Skyrim não passa como "multiplayer"); metadados auditados de todos os 20 jogos; `createOrder` com `pagamentoPosterior`; `confirmPayment` (dono, método, idempotência, corrida, 503, dados de cartão ignorados); card do cartão com o link do checkout, card do PIX com QR, chave, COPIAR e confirmação; e a página `checkout.html?pedido=`.
 
@@ -612,7 +626,9 @@ node --experimental-vm-modules node_modules/jest/bin/jest.js --no-coverage --for
 
 Cobre: autoConfirmUser (com e sem `ALLOW_AUTO_CONFIRM`), createOrder (401 sem e-mail no JWT, server-side pricing em centavos com PIX exato, sanitização de quantidade, limite de 50 itens e de 200 unidades, validação de `metodoPagamento`, DLC e assinatura precificadas pelo catálogo, body inválido → 400, `idempotencyKey` (reenvio, 409, chave inválida), 503 quando o `PutEvents` lança ou devolve `FailedEntryCount`/`ErrorCode`, log sem objeto do SDK nem e-mail), processOrder (SQS + idempotência + batch multi-record + uma chave por unidade), getOrders (JWT + 403 + log sanitizado + paginação por `LastEvaluatedKey`), getProducts, semanticSearch (cosseno + fallback + query vazia/controles sem chamar o Bedrock), chatRag (RAG + anti-alucinação + mismatch id/nome + empate e limite de preço + validação do histórico + body `null` → 400 + regex de preço que ignora "até 4 jogadores" + "mais caro" que ignora "mais características" + `stripInternalIds` sem corromper texto), catalogData (embeddings × `products.json`, `planos` do WoW), `Content-Type` com `charset=utf-8` nos handlers.
 
-### Frontend (`frontend/__tests__/`) — 385 testes
+### Frontend (`frontend/__tests__/`) — 406 testes
+
+Dados salvos (21 novos, `dados-salvos.test.js`): limite de 2 por tipo e por usuário sem duplicar, cartão só com apelido/final/nome/validade (sem número completo nem CVV no storage), validade com ano >= ano atual (sem Luhn), dado corrompido ou cartão vencido ignorado, endereço do resumo do agente, `checkout.html` real (cartão salvo preenche e dispensa o número; e-mail e endereço salvos no modal de entrega; limite cheio só avisa), painel do perfil sem XSS, atalhos e "Salvar" no chat (nunca cartão), botão do cartão dentro do card e logout apagando os dados.
 
 Desafio 3 (34 novos, `oraculo-agente.test.js`): cards do cartão e do PIX, confirmação do PIX, `checkout.html?pedido=`, cartão barrado no chat, `<thinking>` removido, `sendChatMessage` real de `index.html` em jsdom usando `/agent` com login e `/chat` sem login, dica de login uma vez, card do pedido digital e físico, card sem XSS, sessão do agente na aba e limpa no logout. Demais:
 

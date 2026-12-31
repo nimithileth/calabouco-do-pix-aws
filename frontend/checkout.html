@@ -44,6 +44,7 @@
             <form id="form-checkout" onsubmit="finalizarCompra(event)">
 
                 <div id="campos-cartao">
+                    <div id="cartoes-salvos-slot"></div>
                     <div class="form-group">
                         <label for="nome-cartao">Nome no Cartão</label>
                         <input type="text" id="nome-cartao" placeholder="Ex: Aragorn Filho de Arathorn">
@@ -61,6 +62,12 @@
                             <label for="cvv">CVV</label>
                             <input type="text" id="cvv" placeholder="123" maxlength="3">
                         </div>
+                    </div>
+                    <div class="form-group dados-salvos-grupo" id="grupo-salvar-cartao">
+                        <label class="dados-salvos-salvar" for="salvar-cartao">
+                            <input type="checkbox" id="salvar-cartao"> Salvar este cartão fictício (só apelido, final, nome e validade)
+                        </label>
+                        <input type="text" id="apelido-cartao" maxlength="30" placeholder="Apelido (opcional), ex.: Cartão da guilda" aria-label="Apelido do cartão">
                     </div>
                 </div>
 
@@ -152,6 +159,7 @@
     </div>
 
     <script src="auth.js"></script>
+    <script src="dados-salvos.js"></script>
     <script src="pagamento-pedido.js"></script>
     <script>
         let totalBruto = 0;
@@ -475,6 +483,15 @@
                 return;
             }
 
+            // "Salvar este cartão": guarda só apelido, final, nome e validade (dados-salvos.js).
+            if (!metodoPix && typeof salvarCartaoDoCheckoutSeMarcado === 'function') {
+                const erroCartao = salvarCartaoDoCheckoutSeMarcado(user.email);
+                if (erroCartao) {
+                    alert(erroCartao);
+                    return;
+                }
+            }
+
             // Trava contra duplo envio, inclusive após reload rápido: a flag sobrevive ao
             // reload na mesma aba. Expira em 30s (o API Gateway encerra a requisição em 29s)
             // para não travar o checkout se o reload interromper a requisição antes da resposta.
@@ -673,6 +690,7 @@
                 iniciais = tipo === 'digital' ? { email: preenchido.deliveryEmail } : preenchido.shippingAddress;
             }
             CAMPOS_ENTREGA[tipo].forEach((def) => camposDiv.appendChild(criarCampoEntrega(def, iniciais[def.nome])));
+            montarDadosSalvosEntrega(tipo, camposDiv);
 
             document.getElementById('titulo-entrega').textContent =
                 tipo === 'digital' ? 'Entrega digital' : 'Entrega física';
@@ -685,6 +703,41 @@
             modalEntregaAberto = true;
             document.getElementById('modal-entrega').hidden = false;
             controleEntrega(CAMPOS_ENTREGA[tipo][0].nome).focus();
+        }
+
+        // E-mails/endereços salvos (dados-salvos.js): escolher um preenche os campos; a caixa
+        // "Salvar" guarda o que for confirmado. Sem login ou sem o script, nada aparece.
+        function montarDadosSalvosEntrega(tipo, camposDiv) {
+            const user = obterUsuarioLogado();
+            if (!user || typeof lerDadosSalvos !== 'function') return;
+            const chave = tipo === 'digital' ? 'emails' : 'enderecos';
+            const seletor = criarSeletorDadosSalvos({
+                tipo: chave,
+                itens: lerDadosSalvos(user.email)[chave],
+                id: 'entrega-salvo',
+                rotulo: tipo === 'digital' ? 'E-mail salvo' : 'Endereço salvo',
+                aoEscolher: (item) => {
+                    if (!item) return;
+                    if (tipo === 'digital') {
+                        controleEntrega('email').value = item;
+                    } else {
+                        CAMPOS_ENTREGA.physical.forEach((def) => { controleEntrega(def.nome).value = item[def.nome] || ''; });
+                    }
+                },
+            });
+            if (seletor) camposDiv.insertBefore(seletor, camposDiv.firstChild);
+            camposDiv.appendChild(criarCaixaSalvarDado('salvar-entrega',
+                tipo === 'digital' ? 'Salvar este e-mail para as próximas compras' : 'Salvar este endereço para as próximas compras'));
+        }
+
+        function salvarEntregaSeMarcado(entrega) {
+            const caixa = document.getElementById('salvar-entrega');
+            const user = obterUsuarioLogado();
+            if (!caixa || !caixa.checked || !user || typeof salvarDadoSalvo !== 'function') return '';
+            const r = entrega.deliveryType === 'digital'
+                ? salvarDadoSalvo('emails', entrega.deliveryEmail, user.email)
+                : salvarDadoSalvo('enderecos', entrega.shippingAddress, user.email);
+            return r.ok ? '' : r.erro;
         }
 
         // Radios sempre refletem o destino CONFIRMADO (nenhum, se não houver).
@@ -752,9 +805,11 @@
                 dadosEntrega = { deliveryType: 'physical', shippingAddress: valores };
             }
 
+            // Falha ao salvar (ex.: já há 2 salvos) não impede a entrega: só avisa.
+            const erroSalvar = salvarEntregaSeMarcado(dadosEntrega);
             const aviso = document.getElementById('aviso-entrega');
-            aviso.textContent = '';
-            aviso.hidden = true;
+            aviso.textContent = erroSalvar;
+            aviso.hidden = !erroSalvar;
             sincronizarRadiosMidia();
             renderizarResumoEntrega();
             fecharModalEntrega();
@@ -820,6 +875,10 @@
             sincronizarRadiosMidia();
         }
         iniciarEntrega();
+        // Cartões fictícios salvos (dados-salvos.js): vale para o carrinho e para ?pedido=.
+        if (typeof iniciarCartoesSalvosCheckout === 'function' && obterUsuarioLogado()) {
+            iniciarCartoesSalvosCheckout(obterUsuarioLogado().email);
+        }
         // ── Entrega (UI): fim ────────────────────────────────────────────────────────
     </script>
     <script src="dungeon-extras.js"></script>

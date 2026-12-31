@@ -145,9 +145,16 @@ const CHAVES_LOCAIS_LOGOUT = [
 // pedidoAguardandoPagamento: pedido do chat a pagar em checkout.html (pagamento-pedido.js).
 const CHAVES_SESSAO_LOGOUT = ['checkoutEmAndamento', 'checkoutIdempotencyKey', 'oraculoAgenteSessao', 'pedidoAguardandoPagamento'];
 
+// calabouco_dadosSalvos:<e-mail>: e-mails, endereços e cartões fictícios salvos (dados-salvos.js).
+const PREFIXO_DADOS_SALVOS_LOGOUT = 'calabouco_dadosSalvos:';
+
 function limparSessaoECarrinho() {
     CHAVES_LOCAIS_LOGOUT.forEach(k => localStorage.removeItem(k));
     CHAVES_SESSAO_LOGOUT.forEach(k => sessionStorage.removeItem(k));
+    for (let i = (typeof localStorage.key === 'function' ? localStorage.length : 0) - 1; i >= 0; i--) {
+        const chave = localStorage.key(i);
+        if (chave && chave.startsWith(PREFIXO_DADOS_SALVOS_LOGOUT)) localStorage.removeItem(chave);
+    }
 
     if (Array.isArray(window.carrinho)) {
         window.carrinho.length = 0;

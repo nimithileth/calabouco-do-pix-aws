@@ -1382,7 +1382,9 @@ describe('checkout.html — Mídia Digital x Mídia Física (código real)', () 
       expect(doc(dom).querySelector(`label[for="entrega-${nome}"]`)).not.toBeNull();
     });
     const rotulos = ['Rua e número', 'Complemento (opcional)', 'Bairro', 'Cidade', 'Estado', 'CEP'];
-    expect([...doc(dom).querySelectorAll('#campos-entrega label')].map((l) => l.textContent)).toEqual(rotulos);
+    expect([...doc(dom).querySelectorAll('#campos-entrega .entrega-campo label')].map((l) => l.textContent)).toEqual(rotulos);
+    // Fora dos campos: a caixa opcional "Salvar este endereço" (dados-salvos.js), desmarcada.
+    expect(porId(dom, 'salvar-entrega').checked).toBe(false);
     const uf = porId(dom, 'entrega-state');
     expect(uf.tagName).toBe('SELECT');
     expect([...uf.options].slice(1).map((o) => o.value)).toEqual(

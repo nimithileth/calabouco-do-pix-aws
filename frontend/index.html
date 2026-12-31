@@ -472,6 +472,7 @@
     <script src="auth.js"></script>
     <script src="app.js"></script>
     <script src="dungeon-extras.js"></script>
+    <script src="dados-salvos.js"></script>
     <script src="oraculo-agente.js"></script>
 
     <!-- Widget de Chat RAG — Oráculo do Calabouço (Desafio 2) -->
@@ -835,7 +836,11 @@
                     anexarPedidoNoChat(data.order, {
                         apiUrl: chatConfig.apiUrl,
                         obterToken: () => (obterUsuarioLogado() || {}).token,
+                        emailUsuario: usuario.email,
                     });
+                } else if (typeof anexarAtalhosDadosSalvos === 'function') {
+                    // Agente pediu e-mail/endereço: atalhos com os dados salvos (preenchem a caixa).
+                    anexarAtalhosDadosSalvos(resposta, usuario.email);
                 }
                 if (data.sources.length > 0) appendSources(data.sources);
                 // O agente guarda o histórico na sessão do AgentCore; aqui só para o fallback /chat.

@@ -2628,3 +2628,121 @@ body.carrinho-aberto #chat-widget {
         animation: none;
     }
 }
+
+/* ── Chat: card do pedido e botão "Clique aqui para finalizar a sua compra" ── */
+.chat-pedido-card {
+    box-sizing: border-box;
+    max-width: 100%;
+}
+
+.chat-pedido-card .chat-link-checkout {
+    display: block;
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: 100%;
+    margin: 8px auto 0;
+    padding: 8px 14px;
+    font-size: 12px;
+    line-height: 1.35;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* ── Dados salvos (dados-salvos.js): checkout, perfil e atalhos do chat ── */
+.chat-atalho-salvo {
+    background: rgba(255, 158, 44, 0.1);
+    border: 1px solid var(--iron-border);
+    border-radius: 999px;
+    color: var(--torch-amber);
+    font-size: 12px;
+    padding: 4px 10px;
+    cursor: pointer;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.chat-atalho-salvo:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.dados-salvos-salvar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.dados-salvos-grupo input[type="text"] {
+    margin-top: 6px;
+}
+
+.dados-salvos-painel .dados-salvos-ajuda,
+.dados-salvos-painel .dados-salvos-vazio {
+    color: var(--text-muted);
+    font-size: 13px;
+}
+
+.dados-salvos-bloco {
+    margin-top: 14px;
+}
+
+.dados-salvos-bloco h3 {
+    color: var(--torch-amber);
+    font-size: 15px;
+    margin: 0 0 6px;
+}
+
+.dados-salvos-lista {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+}
+
+.dados-salvos-lista li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--iron-border);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.dados-salvos-remover,
+.dados-salvos-adicionar {
+    background: transparent;
+    border: 1px solid var(--iron-border);
+    border-radius: 6px;
+    color: var(--torch-amber);
+    padding: 4px 10px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.dados-salvos-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.dados-salvos-form input {
+    flex: 1 1 140px;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.dados-salvos-erro {
+    flex-basis: 100%;
+    color: #ff7b72;
+    font-size: 12px;
+    margin: 0;
+}
+
+.dados-salvos-erro:empty {
+    display: none;
+}

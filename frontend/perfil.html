@@ -107,18 +107,26 @@
                 </div>
 
                 <div id="historico-pedidos-box"></div>
+
+                <div id="dados-salvos-box" class="dados-salvos-painel"></div>
             </section>
         </div>
     </main>
 
     <script src="auth.js"></script>
     <script src="dungeon-extras.js"></script>
+    <script src="dados-salvos.js"></script>
     <script>
         (async function () {
             // Sem sessão válida (ausente, expirada ou malformada): vai para o login e volta aqui depois
             if (!obterUsuarioLogado()) {
                 window.location.href = 'login.html?redirect=perfil.html';
                 return;
+            }
+
+            // E-mails, endereços e cartões fictícios salvos (até 2 de cada, neste navegador).
+            if (typeof montarPainelDadosSalvos === 'function') {
+                montarPainelDadosSalvos(document.getElementById('dados-salvos-box'), obterUsuarioLogado().email);
             }
 
             const AVATARES_RPG = [
